@@ -1,0 +1,126 @@
+using System;
+using System.Text;
+
+namespace EstateEmpire.Core
+{
+    /// <summary>
+    /// Turns a FloorGrid into text and back. One item per line:
+    ///   EstateEmpire 1            header and format version
+    ///   size width height
+    ///   h x y opening             horizontal wall
+    ///   v x y opening             vertical wall
+    ///   d x y diagonal opening    diagonal wall
+    ///   z x y side zone           one zoned quarter of a square
+    /// Rooms are not saved; they are detected again from the walls.
+    /// </summary>
+    public static class FloorPlanFile
+    {
+        public const int Version = 1;
+        private const int MaxSize = 1000;
+
+        public static string Write(FloorGrid grid)
+        {
+            var text = new StringBuilder();
+            text.Append($"EstateEmpire {Version}\n");
+            text.Append($"size {grid.Width} {grid.Height}\n");
+
+            for (int x = 0; x < grid.Width; x++)
+                for (int y = 0; y <= grid.Height; y++)
+                    if (grid.HasHorizontalWall(x, y))
+                        text.Append($"h {x} {y} {grid.GetOpening(new Edge(true, x, y))}\n");
+
+            for (int x = 0; x <= grid.Width; x++)
+                for (int y = 0; y < grid.Height; y++)
+                    if (grid.HasVerticalWall(x, y))
+                        text.Append($"v {x} {y} {grid.GetOpening(new Edge(false, x, y))}\n");
+
+            for (int x = 0; x < grid.Width; x++)
+                for (int y = 0; y < grid.Height; y++)
+                {
+                    if (grid.GetDiagonal(x, y) != Diagonal.None)
+                        text.Append($"d {x} {y} {grid.GetDiagonal(x, y)} {grid.GetDiagonalOpening(x, y)}\n");
+
+                    for (int s = 0; s < 4; s++)
+                        if (grid.GetZone(x, y, (Side)s) != Zone.None)
+                            text.Append($"z {x} {y} {(Side)s} {grid.GetZone(x, y, (Side)s)}\n");
+                }
+
+            return text.ToString();
+        }
+
+        /// <summary>Builds a new grid. Throws FormatException if the text is not a valid save.</summary>
+        public static FloorGrid Read(string text)
+        {
+            string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length < 2 || lines[0] != $"EstateEmpire {Version}")
+                throw new FormatException("Not a save file, or made by a different version.");
+
+            string[] size = lines[1].Split(' ');
+            if (size.Length != 3 || size[0] != "size")
+                throw new FormatException("Missing grid size.");
+            var grid = new FloorGrid(Number(size[1], 1, MaxSize), Number(size[2], 1, MaxSize));
+
+            for (int i = 2; i < lines.Length; i++)
+                ReadLine(grid, lines[i].Split(' '));
+
+            return grid;
+        }
+
+        private static void ReadLine(FloorGrid grid, string[] p)
+        {
+            switch (p[0])
+            {
+                case "h":
+                case "v":
+                {
+                    Expect(p, 4);
+                    bool horizontal = p[0] == "h";
+                    int x = Number(p[1], 0, horizontal ? grid.Width - 1 : grid.Width);
+                    int y = Number(p[2], 0, horizontal ? grid.Height : grid.Height - 1);
+                    if (horizontal) grid.SetHorizontalWall(x, y, true);
+                    else grid.SetVerticalWall(x, y, true);
+                    grid.SetOpening(new Edge(horizontal, x, y), Value<Opening>(p[3]));
+                    break;
+                }
+                case "d":
+                {
+                    Expect(p, 5);
+                    int x = Number(p[1], 0, grid.Width - 1);
+                    int y = Number(p[2], 0, grid.Height - 1);
+                    grid.SetDiagonal(x, y, Value<Diagonal>(p[3]));
+                    grid.SetDiagonalOpening(x, y, Value<Opening>(p[4]));
+                    break;
+                }
+                case "z":
+                {
+                    Expect(p, 5);
+                    int x = Number(p[1], 0, grid.Width - 1);
+                    int y = Number(p[2], 0, grid.Height - 1);
+                    grid.SetZone(x, y, Value<Side>(p[3]), Value<Zone>(p[4]));
+                    break;
+                }
+                default:
+                    throw new FormatException("Unknown line type: " + p[0]);
+            }
+        }
+
+        private static void Expect(string[] parts, int count)
+        {
+            if (parts.Length != count) throw new FormatException("Damaged line in save file.");
+        }
+
+        private static int Number(string s, int min, int max)
+        {
+            if (!int.TryParse(s, out int n) || n < min || n > max)
+                throw new FormatException("Bad number in save file: " + s);
+            return n;
+        }
+
+        private static T Value<T>(string s) where T : struct
+        {
+            if (!Enum.TryParse(s, out T value) || !Enum.IsDefined(typeof(T), value))
+                throw new FormatException("Unknown value in save file: " + s);
+            return value;
+        }
+    }
+}

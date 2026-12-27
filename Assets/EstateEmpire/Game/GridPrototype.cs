@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using EstateEmpire.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -44,6 +46,8 @@ namespace EstateEmpire.Game
         private Mesh mesh;
         private Material material;
         private GUIStyle labelStyle;
+        private string message = "";
+        private float messageUntil;
         private WallStroke stroke;
         private bool strokeErases;
         private float zoom = 1f;
@@ -105,6 +109,11 @@ namespace EstateEmpire.Game
                     Detect();
                 }
                 if (Keyboard.current.fKey.wasPressedThisFrame) ResetView();
+                if (stroke == null && zoneStroke == null)
+                {
+                    if (Keyboard.current.f5Key.wasPressedThisFrame) Save();
+                    if (Keyboard.current.f9Key.wasPressedThisFrame) Load();
+                }
             }
 
             Mouse mouse = Mouse.current;
@@ -234,6 +243,61 @@ namespace EstateEmpire.Game
         {
             zoom = 1f;
             view.transform.position = new Vector3(Size / 2f, 30f, Size / 2f);
+        }
+
+        private static string SavePath =>
+            Path.Combine(Application.persistentDataPath, "floorplan.txt");
+
+        // Writes to a temporary file first, so a crash cannot leave a half-written save.
+        // The previous save is kept as floorplan.txt.bak.
+        private void Save()
+        {
+            try
+            {
+                string temporary = SavePath + ".tmp";
+                File.WriteAllText(temporary, FloorPlanFile.Write(grid));
+                if (File.Exists(SavePath)) File.Replace(temporary, SavePath, SavePath + ".bak");
+                else File.Move(temporary, SavePath);
+                Show("Saved");
+                Debug.Log("Saved to " + SavePath);
+            }
+            catch (Exception e)
+            {
+                Show("Save failed, see the Console");
+                Debug.LogException(e);
+            }
+        }
+
+        // The current plan is only replaced once the whole file has been read correctly.
+        private void Load()
+        {
+            try
+            {
+                if (!File.Exists(SavePath))
+                {
+                    Show("No save file yet. Press F5 first.");
+                    return;
+                }
+
+                FloorGrid loaded = FloorPlanFile.Read(File.ReadAllText(SavePath));
+                if (loaded.Width != Size || loaded.Height != Size)
+                    throw new FormatException("The saved grid has a different size.");
+
+                grid = loaded;
+                Detect();
+                Show("Loaded");
+            }
+            catch (Exception e)
+            {
+                Show("Load failed, see the Console");
+                Debug.LogException(e);
+            }
+        }
+
+        private void Show(string text)
+        {
+            message = text;
+            messageUntil = Time.unscaledTime + 3f;
         }
 
         private void Detect()
@@ -478,7 +542,9 @@ namespace EstateEmpire.Game
             GUI.Label(new Rect(10, 10, 900, 22),
                 "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone");
             GUI.Label(new Rect(10, 30, 900, 22),
-                "Left: place  |  Right: remove  |  Wheel: zoom / drag  |  F: reset view  |  C: clear");
+                "Left: place  |  Right: remove  |  Wheel: zoom / drag  |  F: reset view  |  C: clear  |  F5: save  |  F9: load");
+            if (Time.unscaledTime < messageUntil)
+                GUI.Label(new Rect(10, 50, 900, 22), message);
 
             // Zone tool shows zone names; other tools show room areas.
             if (tool == Tool.Zone)

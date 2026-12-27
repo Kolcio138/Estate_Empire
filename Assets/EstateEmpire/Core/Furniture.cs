@@ -74,6 +74,20 @@ namespace EstateEmpire.Core
             return IsCrossed(grid, item) ? "A wall is in the way" : null;
         }
 
+        /// <summary>
+        /// False if an edit takes furniture out of an occupied apartment, or leaves it
+        /// incomplete. Moving things inside the apartment and adding more is fine.
+        /// </summary>
+        public static bool TenantKeepsFurniture(FloorGrid before, FloorGrid after, RoomMap map, int id)
+        {
+            int Count(FloorGrid g, FurnitureType type) =>
+                g.Furniture.Count(f => f.Type == type && g.GetUnit(f.X, f.Y, Side.North) == id);
+
+            return before.Furniture.Where(f => f.Type != FurnitureType.Junk)
+                    .All(f => Count(after, f.Type) >= Count(before, f.Type))
+                && Apartments.Problems(after, map, id).Count == 0;
+        }
+
         /// <summary>True if a door in this wall piece would open into furniture.</summary>
         public static bool BlocksDoor(FloorGrid grid, Edge e)
         {

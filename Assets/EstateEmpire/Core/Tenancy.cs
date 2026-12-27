@@ -5,7 +5,7 @@ using System.Linq;
 namespace EstateEmpire.Core
 {
     /// <summary>
-    /// Rent, tenants and money. All tenants are identical. Not saved yet.
+    /// Rent, tenants and money. All tenants are identical.
     /// All numbers are provisional.
     /// </summary>
     public class Tenancy
@@ -27,6 +27,58 @@ namespace EstateEmpire.Core
         private readonly Dictionary<int, int> unhappyDays = new Dictionary<int, int>();
 
         private readonly Dictionary<int, int> paid = new Dictionary<int, int>();
+
+        /// <summary>One line for the day and money, then one per apartment with any state.</summary>
+        public IEnumerable<string> SaveLines()
+        {
+            yield return $"money {Day} {Money}";
+            foreach (int id in rents.Keys.Union(daysRented.Keys).Union(unlisted).OrderBy(i => i))
+            {
+                string line = $"apartment {id} {Rent(id)} {(IsListed(id) ? 1 : 0)}";
+                if (IsOccupied(id))
+                {
+                    unhappyDays.TryGetValue(id, out int unhappy);
+                    line += $" {DaysLived(id)} {Mood(id)} {unhappy} {TotalPaid(id)}";
+                }
+                yield return line;
+            }
+        }
+
+        /// <summary>Rebuilds from SaveLines. Throws FormatException if damaged.</summary>
+        public static Tenancy Load(IEnumerable<string> lines)
+        {
+            var t = new Tenancy();
+            bool first = true;
+            foreach (string line in lines)
+            {
+                string[] p = line.Split(' ');
+                var n = new int[p.Length];
+                for (int i = 1; i < p.Length; i++)
+                    if (!int.TryParse(p[i], out n[i])) throw new FormatException("Bad number in save file.");
+
+                if (first && p[0] == "money" && p.Length == 3)
+                {
+                    t.Day = n[1];
+                    t.Money = n[2];
+                }
+                else if (!first && p[0] == "apartment" && (p.Length == 4 || p.Length == 8))
+                {
+                    t.rents[n[1]] = n[2];
+                    if (n[3] == 0) t.unlisted.Add(n[1]);
+                    if (p.Length == 8)
+                    {
+                        t.daysRented[n[1]] = n[4];
+                        t.moods[n[1]] = n[5];
+                        t.unhappyDays[n[1]] = n[6];
+                        t.paid[n[1]] = n[7];
+                    }
+                }
+                else throw new FormatException("Damaged line in save file.");
+                first = false;
+            }
+            if (first) throw new FormatException("The save file has no money line.");
+            return t;
+        }
 
         /// <summary>How long the current tenant has lived there.</summary>
         public int DaysLived(int id) => daysRented.TryGetValue(id, out int days) ? days : 0;

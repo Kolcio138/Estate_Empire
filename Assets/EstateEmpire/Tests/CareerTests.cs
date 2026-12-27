@@ -18,8 +18,8 @@ namespace EstateEmpire.Tests
             foreach (Furniture junk in g.Furniture.ToList()) g.RemoveFurniture(junk);
             foreach (var item in new[]
             {
-                new Furniture(FurnitureType.Toilet, 4, 4, 0), new Furniture(FurnitureType.Shower, 4, 6, 0),
-                new Furniture(FurnitureType.Bed, 4, 7, 0), new Furniture(FurnitureType.Stove, 7, 4, 0),
+                new Furniture(FurnitureType.Toilet, 3, 4, 0), new Furniture(FurnitureType.Shower, 3, 6, 0),
+                new Furniture(FurnitureType.Bed, 3, 7, 0), new Furniture(FurnitureType.Stove, 7, 4, 0),
                 new Furniture(FurnitureType.Fridge, 8, 4, 0)
             })
             {
@@ -27,6 +27,60 @@ namespace EstateEmpire.Tests
                 g.AddFurniture(item);
             }
             Assert.That(Apartments.Problems(g, map, 1), Is.Empty);
+        }
+
+        [Test]
+        public void ASavedCareerLoadsTheSame()
+        {
+            FloorGrid g = Career.Building();
+            var t = new Tenancy(Career.StartMoney);
+            t.SetRent(1, 850);
+            t.SetListed(2, false);
+            for (int day = 0; day < 9; day++) t.NextDay(new[] { 1 }, id => 60, out _);
+            string text = CareerSave.Write(g, t, new[] { 2, 1 });
+
+            CareerSave.Read(text, out FloorGrid grid, out Tenancy loaded, out var owned);
+            Assert.That(CareerSave.Write(grid, loaded, owned), Is.EqualTo(text));
+            Assert.That(loaded.IsOccupied(1), Is.EqualTo(true));
+            Assert.That(loaded.Money, Is.EqualTo(t.Money));
+            Assert.That(loaded.IsListed(2), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void ADamagedCareerSaveIsRejected()
+        {
+            Assert.Throws<System.FormatException>(
+                () => CareerSave.Read("nonsense", out _, out _, out _));
+        }
+
+        [Test]
+        public void EveryApartmentIsSixBySix()
+        {
+            FloorGrid g = Career.Building();
+            for (int id = 1; id <= 4; id++)
+                Assert.That(Happiness.Area(g, id), Is.EqualTo(36f));
+        }
+
+        [Test]
+        public void TenantFurnitureCanBeMovedButNotSold()
+        {
+            FloorGrid Home(int tableX, bool table)
+            {
+                FloorGrid g = Career.Building();
+                foreach (Furniture junk in g.Furniture.ToList()) g.RemoveFurniture(junk);
+                g.AddFurniture(new Furniture(FurnitureType.Toilet, 3, 4, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Shower, 3, 6, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Bed, 3, 7, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Stove, 7, 4, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Fridge, 8, 4, 0));
+                if (table) g.AddFurniture(new Furniture(FurnitureType.Table, tableX, 8, 0));
+                return g;
+            }
+            bool Keeps(FloorGrid after) => FurnitureRules.TenantKeepsFurniture(
+                Home(6, true), after, RoomDetector.Detect(after), 1);
+
+            Assert.That(Keeps(Home(7, true)), Is.EqualTo(true));
+            Assert.That(Keeps(Home(6, false)), Is.EqualTo(false));
         }
 
         [Test]

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -19,8 +20,8 @@ namespace EstateEmpire.Core
             void Up(int x, int y0, int y1) { for (int y = y0; y < y1; y++) g.SetVerticalWall(x, y, true); }
             void DoorUp(int x, int y) => g.SetOpening(new Edge(false, x, y), Opening.Door);
 
-            foreach (int y in new[] { 4, 10, 16 }) Across(4, 17, y);
-            foreach (int x in new[] { 4, 9, 11, 17 }) Up(x, 4, 16);
+            foreach (int y in new[] { 4, 10, 16 }) Across(3, 17, y);
+            foreach (int x in new[] { 3, 9, 11, 17 }) Up(x, 4, 16);
             // The corridor is one long room with a front door.
             g.SetHorizontalWall(9, 10, false);
             g.SetHorizontalWall(10, 10, false);
@@ -30,13 +31,13 @@ namespace EstateEmpire.Core
                 foreach (bool left in new[] { true, false })
                 {
                     int entrance = left ? 9 : 11;
-                    int inner = left ? 6 : 15; // wall between the kitchen and the small rooms
+                    int inner = left ? 5 : 15; // wall between the kitchen and the small rooms
                     Up(inner, y, y + 6);
-                    Across(left ? 4 : 15, left ? 6 : 17, y + 3);
+                    Across(left ? 3 : 15, left ? 5 : 17, y + 3);
                     DoorUp(entrance, y + 2);
                     DoorUp(inner, y + 1);
                     DoorUp(inner, y + 4);
-                    g.SetOpening(new Edge(false, left ? 4 : 17, y + 4), Opening.Window);
+                    g.SetOpening(new Edge(false, left ? 3 : 17, y + 4), Opening.Window);
                 }
 
             RoomMap map = RoomDetector.Detect(g);
@@ -47,8 +48,8 @@ namespace EstateEmpire.Core
                     var rooms = new[]
                     {
                         (map.RoomIndexAt(left ? 7 : 12, y, Side.North), RoomClass.Kitchen),
-                        (map.RoomIndexAt(left ? 4 : 16, y, Side.North), RoomClass.Bathroom),
-                        (map.RoomIndexAt(left ? 4 : 16, y + 4, Side.North), RoomClass.Bedroom)
+                        (map.RoomIndexAt(left ? 3 : 16, y, Side.North), RoomClass.Bathroom),
+                        (map.RoomIndexAt(left ? 3 : 16, y + 4, Side.North), RoomClass.Bedroom)
                     };
                     foreach (var (room, roomClass) in rooms)
                     {
@@ -58,7 +59,7 @@ namespace EstateEmpire.Core
                     number++;
                 }
 
-            foreach (var (x, y) in new[] { (4, 4), (4, 5), (4, 8), (4, 9), (7, 4), (8, 8), (7, 9) })
+            foreach (var (x, y) in new[] { (3, 4), (3, 5), (3, 8), (3, 9), (7, 4), (8, 8), (7, 9) })
                 g.AddFurniture(new Furniture(FurnitureType.Junk, x, y, (x + y) % 4));
 
             return g;
@@ -108,6 +109,36 @@ namespace EstateEmpire.Core
                 .Concat(after.Furniture.Where(f => !old.Contains(Name(f))))
                 .All(f => Enumerable.Range(f.X, f.Width).All(x =>
                     Enumerable.Range(f.Y, f.Depth).All(y => Square(x, y))));
+        }
+    }
+
+    /// <summary>A whole career as text: money and tenants, owned apartments, floor plan.</summary>
+    public static class CareerSave
+    {
+        private const string Header = "EstateEmpireCareer 1";
+
+        public static string Write(FloorGrid grid, Tenancy tenancy, IEnumerable<int> owned) =>
+            Header + "\n"
+            + "owned " + string.Join(",", owned.OrderBy(i => i)) + "\n"
+            + string.Join("\n", tenancy.SaveLines()) + "\n"
+            + "plan\n" + FloorPlanFile.Write(grid);
+
+        /// <summary>Throws FormatException if the text is not a valid career save.</summary>
+        public static void Read(string text, out FloorGrid grid, out Tenancy tenancy, out List<int> owned)
+        {
+            string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            int plan = Array.IndexOf(lines, "plan");
+            if (plan < 3 || lines[0] != Header || !lines[1].StartsWith("owned "))
+                throw new FormatException("Not a career save, or made by a different version.");
+
+            owned = new List<int>();
+            foreach (string part in lines[1].Substring(6).Split(','))
+            {
+                if (!int.TryParse(part, out int id)) throw new FormatException("Bad apartment number.");
+                owned.Add(id);
+            }
+            tenancy = Tenancy.Load(lines.Skip(2).Take(plan - 2));
+            grid = FloorPlanFile.Read(string.Join("\n", lines.Skip(plan + 1)));
         }
     }
 }

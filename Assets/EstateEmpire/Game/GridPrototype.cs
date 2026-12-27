@@ -57,10 +57,14 @@ namespace EstateEmpire.Game
         private Tool tool = Tool.View;
         private Tool lastBuildTool = Tool.Wall;
         private bool fast;
-        private readonly TenantChatter chatter = new TenantChatter();
+        private TenantChatter chatter = new TenantChatter();
         private bool career = true;
         private readonly HashSet<int> owned = new HashSet<int>();
-        private float restartClickedUntil;
+        // Main menu
+        private bool menuOpen = true, settingsOpen, started;
+        private string savedState; // as last saved or loaded, to spot unsaved progress
+        private string confirming;
+        private float confirmUntil;
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
         private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 250);
         private const float TopBar = 40f;
@@ -70,11 +74,13 @@ namespace EstateEmpire.Game
         private int apartment = 1; // the one being edited
         private FurnitureType furnitureType = FurnitureType.Bed;
         private int rotation;
+        private Furniture held; // being dragged; stays on the grid until dropped
+        private int grabX, grabY, heldRotation;
         private readonly HashSet<int> complete = new HashSet<int>();
         private readonly List<int> apartmentIds = new List<int>();
         private readonly List<string> selectedProblems = new List<string>();
         private Tenancy tenancy = new Tenancy();
-        private readonly TenantWalkers walkers = new TenantWalkers();
+        private TenantWalkers walkers = new TenantWalkers();
         private string beforeEdit;
         private float dayTimer;
         private bool paused;
@@ -126,6 +132,7 @@ namespace EstateEmpire.Game
             complete.Clear();
             Detect();
             UpdateApartments(false);
+            savedState = State();
         }
 
         private void OnDestroy()
@@ -136,6 +143,19 @@ namespace EstateEmpire.Game
 
         private void Update()
         {
+            bool escape = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
+            if (menuOpen)
+            {
+                if (escape && settingsOpen) settingsOpen = false;
+                else if (escape && started) menuOpen = false;
+                return; // the game is paused behind the menu
+            }
+            if (escape && stroke == null && zoneStroke == null)
+            {
+                OpenMenu();
+                return;
+            }
+
             float gameTime = paused ? 0f : Time.deltaTime * (fast ? 3f : 1f);
             dayTimer += gameTime;
             if (dayTimer >= SecondsPerDay && stroke == null && zoneStroke == null)
@@ -174,7 +194,10 @@ namespace EstateEmpire.Game
                     if (tool == Tool.Apartment) HandleApartmentKeys(Keyboard.current);
                     if (Keyboard.current.digit7Key.wasPressedThisFrame) tool = Tool.Furniture;
                     if (tool == Tool.Furniture && Keyboard.current.rKey.wasPressedThisFrame)
-                        rotation = (rotation + 1) % 4;
+                        {
+                        if (held != null) heldRotation = (heldRotation + 1) % 4;
+                        else rotation = (rotation + 1) % 4;
+                    }
                     if (Keyboard.current.tabKey.wasPressedThisFrame)
                     {
                         if (tool == Tool.Furniture)
@@ -184,14 +207,11 @@ namespace EstateEmpire.Game
                     }
                 }
                 if (Keyboard.current.spaceKey.wasPressedThisFrame) paused = !paused;
-                if (tool != Tool.View && Keyboard.current.cKey.wasPressedThisFrame)
-                    NewGame();
                 if (Keyboard.current.fKey.wasPressedThisFrame) ResetView();
                 if (stroke == null && zoneStroke == null)
                 {
-                    // The career is not saved yet.
-                    if (!career && Keyboard.current.f5Key.wasPressedThisFrame) Save();
-                    if (!career && Keyboard.current.f9Key.wasPressedThisFrame) Load();
+                    if (Keyboard.current.f5Key.wasPressedThisFrame) Save();
+                    if (Keyboard.current.f9Key.wasPressedThisFrame) Load();
                 }
             }
 
@@ -202,6 +222,7 @@ namespace EstateEmpire.Game
             if (mouse == null) return;
 
             MoveCamera(mouse);
+            if (held != null && (tool != Tool.Furniture || !grid.Furniture.Contains(held))) held = null;
 
             // Clicks on the side panel must not reach the floor plan.
             Vector2 at = mouse.position.ReadValue(); // y is measured from the bottom
@@ -209,6 +230,7 @@ namespace EstateEmpire.Game
                 && (at.x > Screen.width - PanelWidth || at.y > Screen.height - TopBar
                     || (tool != Tool.View && at.y < BottomBar)))
             {
+                if (!mouse.leftButton.isPressed) held = null; // let go off the plan: put it back
                 Redraw(false, 0f, 0f);
                 return;
             }
@@ -318,11 +340,25 @@ namespace EstateEmpire.Game
         // Left click places the chosen item; right click removes the one under the cursor.
         private void HandleFurniture(Mouse mouse, float px, float py)
         {
+            if (held != null)
+            {
+                if (!mouse.leftButton.isPressed) Drop(px, py);
+                return;
+            }
             if (px < 0f || py < 0f || px >= Size || py >= Size) return;
             int x = (int)px, y = (int)py;
 
             if (mouse.leftButton.wasPressedThisFrame)
             {
+                Furniture under = FurnitureRules.At(grid, x, y);
+                if (under != null)
+                {
+                    held = under;
+                    grabX = x - under.X;
+                    grabY = y - under.Y;
+                    heldRotation = under.Rotation;
+                    return;
+                }
                 var item = new Furniture(furnitureType, x, y, rotation);
                 string reason = FurnitureRules.WhyNot(grid, rooms, item);
                 if (reason != null) Show(reason);
@@ -339,6 +375,35 @@ namespace EstateEmpire.Game
                 grid.RemoveFurniture(item);
                 CommitEdit();
             }
+        }
+
+        // Where the dragged item would land, keeping the grabbed square under the cursor.
+        private Furniture Dragged(float px, float py)
+        {
+            var turned = new Furniture(held.Type, 0, 0, heldRotation);
+            return new Furniture(held.Type,
+                Mathf.FloorToInt(px) - Mathf.Min(grabX, turned.Width - 1),
+                Mathf.FloorToInt(py) - Mathf.Min(grabY, turned.Depth - 1), heldRotation);
+        }
+
+        // Moving is free. An impossible move leaves the item where it was.
+        private void Drop(float px, float py)
+        {
+            Furniture old = held, moved = Dragged(px, py);
+            held = null;
+            if (moved.X == old.X && moved.Y == old.Y && moved.Rotation == old.Rotation) return;
+
+            beforeEdit = FloorPlanFile.Write(grid);
+            grid.RemoveFurniture(old);
+            string reason = FurnitureRules.WhyNot(grid, rooms, moved);
+            if (reason != null)
+            {
+                grid.AddFurniture(old);
+                Show(reason);
+                return;
+            }
+            grid.AddFurniture(moved);
+            CommitEdit(true);
         }
 
         // Left click adds or removes the room under the cursor.
@@ -391,7 +456,7 @@ namespace EstateEmpire.Game
             return ids;
         }
 
-        private void CommitEdit()
+        private void CommitEdit(bool isMove = false)
         {
             int removed = FurnitureRules.RemoveCrossed(grid);
             if (removed > 0) Show("Removed furniture crossed by a wall: " + removed);
@@ -405,6 +470,18 @@ namespace EstateEmpire.Game
                 Show("Occupied: end the lease before changing the layout");
                 return;
             }
+            if (beforeEdit != null)
+            {
+                FloorGrid old = FloorPlanFile.Read(beforeEdit);
+                if (tenancy.Occupied.Any(id => !FurnitureRules.TenantKeepsFurniture(old, grid, rooms, id)))
+                {
+                    grid = old;
+                    Detect();
+                    UpdateApartments(false);
+                    Show("The tenant needs that: end the lease first");
+                    return;
+                }
+            }
             if (career && beforeEdit != null
                 && !Career.OnlyOwnChanged(FloorPlanFile.Read(beforeEdit), grid, owned))
             {
@@ -414,7 +491,7 @@ namespace EstateEmpire.Game
                 Show("You can only change the inside of your own apartment");
                 return;
             }
-            if (beforeEdit != null)
+            if (beforeEdit != null && !isMove)
             {
                 int cost = Costs.OfChange(FloorPlanFile.Read(beforeEdit), grid);
                 if (!tenancy.TrySpend(cost))
@@ -574,6 +651,13 @@ namespace EstateEmpire.Game
             focus = new Vector2(Size / 2f, Size / 2f);
         }
 
+        private string State() =>
+            career ? CareerSave.Write(grid, tenancy, owned) : FloorPlanFile.Write(grid);
+
+        private static string CareerPath => Path.Combine(Application.persistentDataPath, "career.txt");
+
+        private string CurrentPath => career ? CareerPath : SavePath;
+
         private static string SavePath =>
             Path.Combine(Application.persistentDataPath, "floorplan.txt");
 
@@ -583,12 +667,14 @@ namespace EstateEmpire.Game
         {
             try
             {
-                string temporary = SavePath + ".tmp";
-                File.WriteAllText(temporary, FloorPlanFile.Write(grid));
-                if (File.Exists(SavePath)) File.Replace(temporary, SavePath, SavePath + ".bak");
-                else File.Move(temporary, SavePath);
+                string state = State();
+                string temporary = CurrentPath + ".tmp";
+                File.WriteAllText(temporary, state);
+                if (File.Exists(CurrentPath)) File.Replace(temporary, CurrentPath, CurrentPath + ".bak");
+                else File.Move(temporary, CurrentPath);
+                savedState = state;
                 Show("Saved");
-                Debug.Log("Saved to " + SavePath);
+                Debug.Log("Saved to " + CurrentPath);
             }
             catch (Exception e)
             {
@@ -597,33 +683,52 @@ namespace EstateEmpire.Game
             }
         }
 
-        // The current plan is only replaced once the whole file has been read correctly.
-        private void Load()
+        // Nothing is replaced until the whole file has been read correctly.
+        private bool Load()
         {
             try
             {
-                if (!File.Exists(SavePath))
+                if (!File.Exists(CurrentPath))
                 {
                     Show("No save file yet. Press F5 first.");
-                    return;
+                    return false;
                 }
 
-                FloorGrid loaded = FloorPlanFile.Read(File.ReadAllText(SavePath));
+                string text = File.ReadAllText(CurrentPath);
+                FloorGrid loaded;
+                Tenancy money = new Tenancy();
+                List<int> mine = null;
+                if (career) CareerSave.Read(text, out loaded, out money, out mine);
+                else loaded = FloorPlanFile.Read(text);
                 if (loaded.Width != Size || loaded.Height != Size)
                     throw new FormatException("The saved grid has a different size.");
 
                 grid = loaded;
-                tenancy = new Tenancy();
+                tenancy = money;
+                owned.Clear();
+                if (mine != null) owned.UnionWith(mine);
+                // Forget walkers, bubbles and half-finished actions from the old game.
+                walkers = new TenantWalkers();
+                chatter = new TenantChatter();
+                stroke = null;
+                zoneStroke = null;
+                beforeEdit = null;
+                held = null;
+                tenantShown = 0;
+                dayTimer = 0f;
                 apartment = 1;
                 complete.Clear();
                 Detect();
                 UpdateApartments(false);
+                savedState = State();
                 Show("Loaded");
+                return true;
             }
             catch (Exception e)
             {
                 Show("Load failed, see the Console");
                 Debug.LogException(e);
+                return false;
             }
         }
 
@@ -823,10 +928,20 @@ namespace EstateEmpire.Game
                 AddLine(new Vector2(0, i), new Vector2(Size, i), 0.03f, GridLine);
             }
 
-            foreach (Furniture f in grid.Furniture) AddFurnitureShape(f, FurnitureColor(f.Type));
+            foreach (Furniture f in grid.Furniture)
+                if (f != held || !hovering) AddFurnitureShape(f, FurnitureColor(f.Type));
 
             // Green or red outline of the item about to be placed.
-            if (hovering && tool == Tool.Furniture && px >= 0f && py >= 0f && px < Size && py < Size
+            if (hovering && held != null)
+            {
+                Furniture moved = Dragged(px, py);
+                grid.RemoveFurniture(held);
+                bool fits = FurnitureRules.WhyNot(grid, rooms, moved) == null;
+                grid.AddFurniture(held);
+                AddFurnitureShape(moved, fits
+                    ? new Color(0.3f, 0.9f, 0.4f, 0.6f) : new Color(0.95f, 0.25f, 0.2f, 0.6f));
+            }
+            else if (hovering && tool == Tool.Furniture && px >= 0f && py >= 0f && px < Size && py < Size
                 && FurnitureRules.At(grid, (int)px, (int)py) == null)
             {
                 var ghost = new Furniture(furnitureType, (int)px, (int)py, rotation);
@@ -981,18 +1096,10 @@ namespace EstateEmpire.Game
             if (GUILayout.Button(paused ? "Resume" : "Pause", GUILayout.Width(70))) paused = !paused;
             if (GUILayout.Button(fast ? "Speed 3x" : "Speed 1x", GUILayout.Width(80))) fast = !fast;
             GUILayout.FlexibleSpace();
-            bool sure = Time.unscaledTime < restartClickedUntil;
-            string other = career ? "Free build" : "Career";
-            if (GUILayout.Button(sure ? "Restart? Click again" : other, GUILayout.Width(140)))
-            {
-                if (sure)
-                {
-                    career = !career;
-                    restartClickedUntil = 0f;
-                    NewGame();
-                }
-                else restartClickedUntil = Time.unscaledTime + 3f;
-            }
+            if (GUILayout.Button("Save (F5)", GUILayout.Width(90))
+                && stroke == null && zoneStroke == null) Save();
+            if (GUILayout.Button("Menu (Esc)", GUILayout.Width(100))
+                && stroke == null && zoneStroke == null) OpenMenu();
             if (GUILayout.Button(tool == Tool.View ? "Build (B)" : "Done building (B)", GUILayout.Width(140))
                 && stroke == null && zoneStroke == null)
                 ToggleBuild();
@@ -1075,8 +1182,8 @@ namespace EstateEmpire.Game
                 GUILayout.Label("Apartment " + apartment + ": click rooms to add or remove.  N: new, Tab: next, Delete: remove");
             else if (tool == Tool.Wall || tool == Tool.Door || tool == Tool.Window)
                 GUILayout.Label("Wall " + Costs.Wall + ", diagonal " + Costs.DiagonalWall + ", door "
-                    + Costs.Door + ", window " + Costs.Window + ".  Right click removes (half back).  C: restart");
-            else GUILayout.Label("Left click: place.  Right click: remove.  F5: save, F9: load, C: clear all");
+                    + Costs.Door + ", window " + Costs.Window + ".  Right click removes (half back).");
+            else GUILayout.Label("Left click: place.  Drag: move (R turns).  Right click: sell.  F5: save, F9: load");
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
@@ -1176,6 +1283,77 @@ namespace EstateEmpire.Game
             GUI.Label(new Rect(s.x - 80, Screen.height - s.y - 11, 160, 22), text, labelStyle);
         }
 
+        private void OpenMenu()
+        {
+            menuOpen = true;
+            settingsOpen = false;
+            confirming = null;
+            held = null;
+        }
+
+        // A menu button that wants a second click if it would throw away unsaved progress.
+        private bool Discards(string label)
+        {
+            bool sure = confirming == label && Time.unscaledTime < confirmUntil;
+            if (!GUILayout.Button(sure ? "Unsaved! Click again" : label, GUILayout.Height(36))) return false;
+            if (sure || !started || State() == savedState) return true;
+            confirming = label;
+            confirmUntil = Time.unscaledTime + 3f;
+            return false;
+        }
+
+        private void StartGame(bool asCareer)
+        {
+            career = asCareer;
+            walkers = new TenantWalkers();
+            chatter = new TenantChatter();
+            held = null;
+            dayTimer = 0f;
+            messageUntil = 0f;
+            NewGame();
+            started = true;
+            menuOpen = false;
+        }
+
+        private void DrawMenu()
+        {
+            var area = new Rect(Screen.width / 2 - 140, Screen.height / 2 - 170, 280, 340);
+            GUI.Box(area, GUIContent.none);
+            GUILayout.BeginArea(new Rect(area.x + 20, area.y + 15, area.width - 40, area.height - 30));
+            GUILayout.Label(settingsOpen ? "Settings" : "Estate Empire", labelStyle);
+            if (settingsOpen)
+            {
+                GUILayout.Label("No settings yet.", labelStyle);
+                if (GUILayout.Button("Back", GUILayout.Height(36))) settingsOpen = false;
+            }
+            else
+            {
+                if (started && GUILayout.Button("Resume", GUILayout.Height(36))) menuOpen = false;
+                GUI.enabled = File.Exists(CareerPath);
+                if (Discards("Load"))
+                {
+                    bool before = career;
+                    career = true;
+                    if (Load()) { started = true; menuOpen = false; }
+                    else career = before;
+                }
+                GUI.enabled = true;
+                if (Discards("New Game")) StartGame(true);
+                if (Discards("Free Build")) StartGame(false);
+                if (GUILayout.Button("Settings", GUILayout.Height(36))) settingsOpen = true;
+                if (Discards("Quit"))
+                {
+#if UNITY_EDITOR
+                    UnityEditor.EditorApplication.isPlaying = false;
+#else
+                    Application.Quit();
+#endif
+                }
+            }
+            if (Time.unscaledTime < messageUntil) GUILayout.Label(message, labelStyle);
+            GUILayout.EndArea();
+        }
+
         private void OnGUI()
         {
             if (labelStyle == null)
@@ -1184,6 +1362,12 @@ namespace EstateEmpire.Game
                     alignment = TextAnchor.MiddleCenter,
                     fontStyle = FontStyle.Bold
                 };
+
+            if (menuOpen)
+            {
+                DrawMenu();
+                return;
+            }
 
             DrawTopBar();
             if (career && Time.unscaledTime >= messageUntil

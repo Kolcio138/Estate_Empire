@@ -1,0 +1,6 @@
+{
+    "name": "EstateEmpire.Game",
+    "rootNamespace": "EstateEmpire.Game",
+    "references": ["EstateEmpire.Core", "Unity.InputSystem"],
+    "autoReferenced": true
+}

@@ -1,21 +1,23 @@
 using System;
+using System.Linq;
 using System.Text;
 
 namespace EstateEmpire.Core
 {
     /// <summary>
     /// Turns a FloorGrid into text and back. One item per line:
-    ///   EstateEmpire 1            header and format version
+    ///   EstateEmpire 2            header and format version
     ///   size width height
     ///   h x y opening             horizontal wall
     ///   v x y opening             vertical wall
     ///   d x y diagonal opening    diagonal wall
     ///   z x y side zone           one zoned quarter of a square
+    ///   c class q,q,q             a room's class and the quarters it covers (since version 2)
     /// Rooms are not saved; they are detected again from the walls.
     /// </summary>
     public static class FloorPlanFile
     {
-        public const int Version = 1;
+        public const int Version = 2;
         private const int MaxSize = 1000;
 
         public static string Write(FloorGrid grid)
@@ -45,6 +47,9 @@ namespace EstateEmpire.Core
                             text.Append($"z {x} {y} {(Side)s} {grid.GetZone(x, y, (Side)s)}\n");
                 }
 
+            foreach (RoomClasses.Entry entry in grid.Classes.Entries)
+                text.Append($"c {entry.Class} {string.Join(",", entry.Quarters)}\n");
+
             return text.ToString();
         }
 
@@ -52,7 +57,8 @@ namespace EstateEmpire.Core
         public static FloorGrid Read(string text)
         {
             string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length < 2 || lines[0] != $"EstateEmpire {Version}")
+            // Version 1 files simply have no room classes, so they still load.
+            if (lines.Length < 2 || (lines[0] != "EstateEmpire 1" && lines[0] != $"EstateEmpire {Version}"))
                 throw new FormatException("Not a save file, or made by a different version.");
 
             string[] size = lines[1].Split(' ');
@@ -97,6 +103,14 @@ namespace EstateEmpire.Core
                     int x = Number(p[1], 0, grid.Width - 1);
                     int y = Number(p[2], 0, grid.Height - 1);
                     grid.SetZone(x, y, Value<Side>(p[3]), Value<Zone>(p[4]));
+                    break;
+                }
+                case "c":
+                {
+                    Expect(p, 3);
+                    int last = grid.Width * grid.Height * 4 - 1;
+                    int[] quarters = p[2].Split(',').Select(q => Number(q, 0, last)).ToArray();
+                    grid.Classes.Add(new RoomClasses.Entry(Value<RoomClass>(p[1]), quarters));
                     break;
                 }
                 default:

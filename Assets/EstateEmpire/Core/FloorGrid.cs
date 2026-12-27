@@ -31,6 +31,8 @@ namespace EstateEmpire.Core
 
         private readonly Opening[,] diagonalOpenings;
 
+        public RoomClasses Classes { get; }
+
         public FloorGrid(int width, int height)
         {
             if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
@@ -42,6 +44,7 @@ namespace EstateEmpire.Core
             diagonals = new Diagonal[width, height];
             zones = new Zone[width, height, 4];
             diagonalOpenings = new Opening[width, height];
+            Classes = new RoomClasses(this);
             horizontalOpenings = new Opening[width, height + 1];
             verticalOpenings = new Opening[width + 1, height];
         }

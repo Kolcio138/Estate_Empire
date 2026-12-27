@@ -14,7 +14,7 @@ namespace EstateEmpire.Game
     /// </summary>
     public class GridPrototype : MonoBehaviour
     {
-        private enum Tool { Wall, Door, Window, Zone }
+        private enum Tool { Wall, Door, Window, Zone, Room }
 
         private struct ZoneLabel
         {
@@ -53,6 +53,7 @@ namespace EstateEmpire.Game
         private float zoom = 1f;
         private Tool tool = Tool.Wall;
         private Zone zoneType = Zone.Kitchen;
+        private RoomClass roomClass = RoomClass.Bedroom;
         private ZoneStroke zoneStroke;
         private bool zoneErases;
         private readonly List<ZoneLabel> zoneLabels = new List<ZoneLabel>();
@@ -98,8 +99,12 @@ namespace EstateEmpire.Game
                     if (Keyboard.current.digit2Key.wasPressedThisFrame) tool = Tool.Door;
                     if (Keyboard.current.digit3Key.wasPressedThisFrame) tool = Tool.Window;
                     if (Keyboard.current.digit4Key.wasPressedThisFrame) tool = Tool.Zone;
+                    if (Keyboard.current.digit5Key.wasPressedThisFrame) tool = Tool.Room;
                     if (Keyboard.current.tabKey.wasPressedThisFrame)
-                        zoneType = (Zone)((int)zoneType % 3 + 1);
+                    {
+                        if (tool == Tool.Zone) zoneType = (Zone)((int)zoneType % 3 + 1);
+                        if (tool == Tool.Room) roomClass = (RoomClass)((int)roomClass % 4 + 1);
+                    }
                 }
                 if (Keyboard.current.cKey.wasPressedThisFrame)
                 {
@@ -128,6 +133,7 @@ namespace EstateEmpire.Game
 
             if (tool == Tool.Wall) HandleStroke(mouse, px, py, inside);
             else if (tool == Tool.Zone) HandleZone(mouse, px, py, inside);
+            else if (tool == Tool.Room) HandleRoomClass(mouse, px, py);
             else HandleOpening(mouse, px, py, inside);
             Redraw(inside, px, py);
         }
@@ -152,6 +158,7 @@ namespace EstateEmpire.Game
                 stroke.Cancel();
                 stroke = null;
                 Detect();
+                grid.Classes.Prune(rooms);
                 return;
             }
 
@@ -159,7 +166,29 @@ namespace EstateEmpire.Game
             Detect();
 
             var button = strokeErases ? mouse.rightButton : mouse.leftButton;
-            if (!button.isPressed) stroke = null;
+            if (!button.isPressed)
+            {
+                // The edit is final: rooms that changed shape lose their class.
+                stroke = null;
+                grid.Classes.Prune(rooms);
+            }
+        }
+
+        // Left click gives the room under the cursor the chosen class; right click removes it.
+        private void HandleRoomClass(Mouse mouse, float px, float py)
+        {
+            bool left = mouse.leftButton.wasPressedThisFrame;
+            if (!left && !mouse.rightButton.wasPressedThisFrame) return;
+
+            int room = RoomAt(px, py);
+            if (room >= 0) grid.Classes.Set(rooms, room, left ? roomClass : RoomClass.None);
+        }
+
+        private int RoomAt(float px, float py)
+        {
+            if (px < 0f || py < 0f || px >= Size || py >= Size) return -1;
+            int x = (int)px, y = (int)py;
+            return rooms.RoomIndexAt(x, y, ZoneStroke.SideAt(px - x, py - y));
         }
 
         // Left click cuts the chosen opening into a wall; right click makes the wall solid again.
@@ -379,10 +408,26 @@ namespace EstateEmpire.Game
             }
         }
 
+        private static Color ClassColor(RoomClass c)
+        {
+            switch (c)
+            {
+                case RoomClass.Bedroom: return new Color(0.30f, 0.45f, 0.80f);
+                case RoomClass.Bathroom: return new Color(0.20f, 0.68f, 0.72f);
+                case RoomClass.Kitchen: return new Color(0.90f, 0.55f, 0.20f);
+                case RoomClass.LivingRoom: return new Color(0.25f, 0.65f, 0.45f);
+                default: return new Color(0.48f, 0.50f, 0.54f);
+            }
+        }
+
+        private static string ClassName(RoomClass c) =>
+            c == RoomClass.LivingRoom ? "Living room" : c.ToString();
+
         // With the zone tool, rooms turn grey so that only the zones are coloured.
         private Color TriangleColor(int room, Zone zone)
         {
             if (room < 0) return Floor;
+            if (tool == Tool.Room) return ClassColor(grid.Classes.Get(rooms, room));
             if (tool != Tool.Zone) return RoomColor(room);
             return zone == Zone.None ? new Color(0.48f, 0.50f, 0.54f) : ZoneColor(zone);
         }
@@ -538,9 +583,11 @@ namespace EstateEmpire.Game
                     fontStyle = FontStyle.Bold
                 };
 
-            string toolName = tool == Tool.Zone ? "Zone: " + zoneType + " (Tab to change)" : tool.ToString();
+            string toolName = tool == Tool.Zone ? "Zone: " + zoneType + " (Tab to change)"
+                : tool == Tool.Room ? "Room class: " + ClassName(roomClass) + " (Tab to change)"
+                : tool.ToString();
             GUI.Label(new Rect(10, 10, 900, 22),
-                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone");
+                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone   5 room class");
             GUI.Label(new Rect(10, 30, 900, 22),
                 "Left: place  |  Right: remove  |  Wheel: zoom / drag  |  F: reset view  |  C: clear  |  F5: save  |  F9: load");
             if (Time.unscaledTime < messageUntil)
@@ -551,7 +598,11 @@ namespace EstateEmpire.Game
                 foreach (ZoneLabel zone in zoneLabels) DrawLabel(zone.Point, zone.Text);
             else
                 for (int i = 0; i < rooms.Rooms.Count; i++)
-                    DrawLabel(labelPoints[i], rooms.Rooms[i].Area.ToString("0.#") + " m²");
+                {
+                    RoomClass c = grid.Classes.Get(rooms, i);
+                    string name = c == RoomClass.None ? "" : ClassName(c) + " ";
+                    DrawLabel(labelPoints[i], name + rooms.Rooms[i].Area.ToString("0.#") + " m²");
+                }
         }
     }
 }

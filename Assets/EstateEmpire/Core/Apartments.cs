@@ -1,0 +1,158 @@
+using System.Collections.Generic;
+using System.Linq;
+
+namespace EstateEmpire.Core
+{
+    /// <summary>
+    /// Apartments are numbered from 1. The number is stored on square quarters, so an
+    /// apartment survives walls being added or removed inside it.
+    /// Rooms that belong to no apartment count as corridors.
+    /// </summary>
+    public static class Apartments
+    {
+        private const int Outside = -1;
+
+        public static List<int> Ids(FloorGrid grid)
+        {
+            var ids = new SortedSet<int>();
+            ForEachQuarter(grid, (x, y, side) => ids.Add(grid.GetUnit(x, y, side)));
+            ids.Remove(0);
+            return ids.ToList();
+        }
+
+        /// <summary>Apartment numbers found in a room. More than one is a conflict.</summary>
+        public static List<int> InRoom(FloorGrid grid, RoomMap map, int room)
+        {
+            var ids = new SortedSet<int>();
+            ForEachQuarter(grid, (x, y, side) =>
+            {
+                if (map.RoomIndexAt(x, y, side) == room) ids.Add(grid.GetUnit(x, y, side));
+            });
+            ids.Remove(0);
+            return ids.ToList();
+        }
+
+        /// <summary>Gives the whole room to an apartment, or to none with id 0.</summary>
+        public static void SetRoom(FloorGrid grid, RoomMap map, int room, int id)
+        {
+            ForEachQuarter(grid, (x, y, side) =>
+            {
+                if (map.RoomIndexAt(x, y, side) == room) grid.SetUnit(x, y, side, id);
+            });
+        }
+
+        public static void Delete(FloorGrid grid, int id)
+        {
+            ForEachQuarter(grid, (x, y, side) =>
+            {
+                if (grid.GetUnit(x, y, side) == id) grid.SetUnit(x, y, side, 0);
+            });
+        }
+
+        /// <summary>After a finished edit: a room holding one apartment number belongs to it entirely.</summary>
+        public static void Normalize(FloorGrid grid, RoomMap map)
+        {
+            for (int room = 0; room < map.Rooms.Count; room++)
+            {
+                List<int> ids = InRoom(grid, map, room);
+                if (ids.Count == 1) SetRoom(grid, map, room, ids[0]);
+            }
+        }
+
+        /// <summary>What is missing. An empty list means the apartment is complete.</summary>
+        public static List<string> Problems(FloorGrid grid, RoomMap map, int id)
+        {
+            var problems = new List<string>();
+            var owners = new List<List<int>>();
+            for (int room = 0; room < map.Rooms.Count; room++) owners.Add(InRoom(grid, map, room));
+
+            var mine = new HashSet<int>(
+                Enumerable.Range(0, owners.Count).Where(r => owners[r].Contains(id)));
+            if (mine.Count == 0)
+            {
+                problems.Add("No enclosed rooms");
+                return problems;
+            }
+
+            foreach (int other in mine.SelectMany(r => owners[r]).Where(o => o != id).Distinct())
+                problems.Add("Shares a room with apartment " + other);
+
+            foreach (RoomClass needed in new[] { RoomClass.Bedroom, RoomClass.Bathroom, RoomClass.Kitchen })
+                if (!mine.Any(r => grid.Classes.Get(map, r) == needed))
+                    problems.Add("Needs a " + needed.ToString().ToLower());
+
+            List<(int, int)> doors = Doors(grid, map);
+
+            // Public space: outside, plus corridors reachable from outside through doors.
+            var open = new HashSet<int> { Outside };
+            Spread(open, doors, r => owners[r].Count == 0);
+
+            // Start in the rooms that have a door to public space, then walk through own doors.
+            var reached = new HashSet<int>();
+            foreach (var (a, b) in doors)
+            {
+                if (mine.Contains(a) && open.Contains(b)) reached.Add(a);
+                if (mine.Contains(b) && open.Contains(a)) reached.Add(b);
+            }
+
+            if (reached.Count == 0)
+                problems.Add("Needs an entrance door");
+            else
+            {
+                Spread(reached, doors, mine.Contains);
+                int cutOff = mine.Count - reached.Count;
+                if (cutOff > 0) problems.Add("Rooms not reachable by door: " + cutOff);
+            }
+
+            return problems;
+        }
+
+        private static void Spread(HashSet<int> set, List<(int, int)> doors, System.Func<int, bool> allowed)
+        {
+            bool grew = true;
+            while (grew)
+            {
+                grew = false;
+                foreach (var (a, b) in doors)
+                {
+                    if (set.Contains(a) && b != Outside && !set.Contains(b) && allowed(b)) grew = set.Add(b);
+                    else if (set.Contains(b) && a != Outside && !set.Contains(a) && allowed(a)) grew = set.Add(a);
+                }
+            }
+        }
+
+        // Every door as the pair of rooms on its two sides.
+        private static List<(int, int)> Doors(FloorGrid grid, RoomMap map)
+        {
+            var doors = new List<(int, int)>();
+            int At(int x, int y, Side side) =>
+                x < 0 || y < 0 || x >= grid.Width || y >= grid.Height ? Outside : map.RoomIndexAt(x, y, side);
+
+            for (int x = 0; x < grid.Width; x++)
+                for (int y = 0; y <= grid.Height; y++)
+                    if (grid.GetOpening(new Edge(true, x, y)) == Opening.Door)
+                        doors.Add((At(x, y - 1, Side.North), At(x, y, Side.South)));
+
+            for (int x = 0; x <= grid.Width; x++)
+                for (int y = 0; y < grid.Height; y++)
+                    if (grid.GetOpening(new Edge(false, x, y)) == Opening.Door)
+                        doors.Add((At(x - 1, y, Side.East), At(x, y, Side.West)));
+
+            for (int x = 0; x < grid.Width; x++)
+                for (int y = 0; y < grid.Height; y++)
+                    if (grid.GetDiagonalOpening(x, y) == Opening.Door)
+                        doors.Add((At(x, y, Side.North),
+                            At(x, y, grid.GetDiagonal(x, y) == Diagonal.Slash ? Side.East : Side.West)));
+
+            return doors;
+        }
+
+        private static void ForEachQuarter(FloorGrid grid, System.Action<int, int, Side> action)
+        {
+            for (int x = 0; x < grid.Width; x++)
+                for (int y = 0; y < grid.Height; y++)
+                    for (int s = 0; s < 4; s++)
+                        action(x, y, (Side)s);
+        }
+    }
+}

@@ -14,7 +14,7 @@ namespace EstateEmpire.Game
     /// </summary>
     public class GridPrototype : MonoBehaviour
     {
-        private enum Tool { Wall, Door, Window, Zone, Room }
+        private enum Tool { Wall, Door, Window, Zone, Room, Apartment }
 
         private struct ZoneLabel
         {
@@ -54,6 +54,10 @@ namespace EstateEmpire.Game
         private Tool tool = Tool.Wall;
         private Zone zoneType = Zone.Kitchen;
         private RoomClass roomClass = RoomClass.Bedroom;
+        private int apartment = 1; // the one being edited
+        private readonly HashSet<int> complete = new HashSet<int>();
+        private readonly List<string> apartmentLines = new List<string>();
+        private readonly Dictionary<int, List<int>> owners = new Dictionary<int, List<int>>();
         private ZoneStroke zoneStroke;
         private bool zoneErases;
         private readonly List<ZoneLabel> zoneLabels = new List<ZoneLabel>();
@@ -81,6 +85,7 @@ namespace EstateEmpire.Game
 
             grid = new FloorGrid(Size, Size);
             Detect();
+            UpdateApartments(false);
         }
 
         private void OnDestroy()
@@ -100,6 +105,8 @@ namespace EstateEmpire.Game
                     if (Keyboard.current.digit3Key.wasPressedThisFrame) tool = Tool.Window;
                     if (Keyboard.current.digit4Key.wasPressedThisFrame) tool = Tool.Zone;
                     if (Keyboard.current.digit5Key.wasPressedThisFrame) tool = Tool.Room;
+                    if (Keyboard.current.digit6Key.wasPressedThisFrame) tool = Tool.Apartment;
+                    if (tool == Tool.Apartment) HandleApartmentKeys(Keyboard.current);
                     if (Keyboard.current.tabKey.wasPressedThisFrame)
                     {
                         if (tool == Tool.Zone) zoneType = (Zone)((int)zoneType % 3 + 1);
@@ -111,7 +118,10 @@ namespace EstateEmpire.Game
                     stroke = null;
                     zoneStroke = null;
                     grid = new FloorGrid(Size, Size);
+                    apartment = 1;
+                    complete.Clear();
                     Detect();
+                    UpdateApartments(false);
                 }
                 if (Keyboard.current.fKey.wasPressedThisFrame) ResetView();
                 if (stroke == null && zoneStroke == null)
@@ -134,6 +144,7 @@ namespace EstateEmpire.Game
             if (tool == Tool.Wall) HandleStroke(mouse, px, py, inside);
             else if (tool == Tool.Zone) HandleZone(mouse, px, py, inside);
             else if (tool == Tool.Room) HandleRoomClass(mouse, px, py);
+            else if (tool == Tool.Apartment) HandleApartment(mouse, px, py);
             else HandleOpening(mouse, px, py, inside);
             Redraw(inside, px, py);
         }
@@ -158,7 +169,7 @@ namespace EstateEmpire.Game
                 stroke.Cancel();
                 stroke = null;
                 Detect();
-                grid.Classes.Prune(rooms);
+                CommitEdit();
                 return;
             }
 
@@ -170,7 +181,7 @@ namespace EstateEmpire.Game
             {
                 // The edit is final: rooms that changed shape lose their class.
                 stroke = null;
-                grid.Classes.Prune(rooms);
+                CommitEdit();
             }
         }
 
@@ -181,7 +192,89 @@ namespace EstateEmpire.Game
             if (!left && !mouse.rightButton.wasPressedThisFrame) return;
 
             int room = RoomAt(px, py);
-            if (room >= 0) grid.Classes.Set(rooms, room, left ? roomClass : RoomClass.None);
+            if (room >= 0)
+            {
+                grid.Classes.Set(rooms, room, left ? roomClass : RoomClass.None);
+                CommitEdit();
+            }
+        }
+
+        // Left click adds or removes the room under the cursor.
+        private void HandleApartment(Mouse mouse, float px, float py)
+        {
+            if (!mouse.leftButton.wasPressedThisFrame) return;
+            int room = RoomAt(px, py);
+            if (room < 0) return;
+
+            List<int> owners = Apartments.InRoom(grid, rooms, room);
+            if (owners.Contains(apartment)) Apartments.SetRoom(grid, rooms, room, 0);
+            else if (owners.Count > 0) Show("That room belongs to apartment " + owners[0]);
+            else Apartments.SetRoom(grid, rooms, room, apartment);
+            CommitEdit();
+        }
+
+        private void HandleApartmentKeys(Keyboard keys)
+        {
+            List<int> ids = Apartments.Ids(grid);
+            if (keys.nKey.wasPressedThisFrame)
+            {
+                int free = 1;
+                while (ids.Contains(free)) free++;
+                apartment = free;
+                UpdateApartments(false);
+            }
+            if (keys.tabKey.wasPressedThisFrame && ids.Count > 0)
+            {
+                int next = ids.FindIndex(id => id > apartment);
+                apartment = ids[next < 0 ? 0 : next];
+                UpdateApartments(false);
+            }
+            if (keys.deleteKey.wasPressedThisFrame)
+            {
+                Apartments.Delete(grid, apartment);
+                complete.Remove(apartment);
+                UpdateApartments(false);
+            }
+        }
+
+        private List<int> Owners(int room)
+        {
+            if (!owners.TryGetValue(room, out List<int> ids))
+                owners[room] = ids = Apartments.InRoom(grid, rooms, room);
+            return ids;
+        }
+
+        private void CommitEdit()
+        {
+            grid.Classes.Prune(rooms);
+            Apartments.Normalize(grid, rooms);
+            UpdateApartments(true);
+        }
+
+        // Rebuilds the status panel, and warns when an edit breaks a finished apartment.
+        private void UpdateApartments(bool warn)
+        {
+            owners.Clear();
+            apartmentLines.Clear();
+            var nowComplete = new HashSet<int>();
+            List<int> ids = Apartments.Ids(grid);
+            if (!ids.Contains(apartment)) ids.Add(apartment);
+            ids.Sort();
+
+            foreach (int id in ids)
+            {
+                List<string> problems = Apartments.Problems(grid, rooms, id);
+                if (problems.Count == 0) nowComplete.Add(id);
+                else if (warn && complete.Contains(id)) Show("Apartment " + id + " is no longer complete");
+
+                apartmentLines.Add((id == apartment ? "> " : "   ") + "Apartment " + id
+                    + (problems.Count == 0 ? ": complete" : ": incomplete"));
+                if (id == apartment)
+                    foreach (string problem in problems) apartmentLines.Add("        " + problem);
+            }
+
+            complete.Clear();
+            complete.UnionWith(nowComplete);
         }
 
         private int RoomAt(float px, float py)
@@ -206,6 +299,7 @@ namespace EstateEmpire.Game
                 grid.SetDiagonalOpening((int)px, (int)py, opening);
             else
                 grid.SetOpening(EdgePicker.Nearest(grid, px, py), opening);
+            CommitEdit();
         }
 
         // Left drag paints a zone rectangle, right drag clears one.
@@ -313,7 +407,10 @@ namespace EstateEmpire.Game
                     throw new FormatException("The saved grid has a different size.");
 
                 grid = loaded;
+                apartment = 1;
+                complete.Clear();
                 Detect();
+                UpdateApartments(false);
                 Show("Loaded");
             }
             catch (Exception e)
@@ -331,6 +428,7 @@ namespace EstateEmpire.Game
 
         private void Detect()
         {
+            owners.Clear();
             rooms = RoomDetector.Detect(grid);
             FindLabelPoints();
         }
@@ -423,10 +521,18 @@ namespace EstateEmpire.Game
         private static string ClassName(RoomClass c) =>
             c == RoomClass.LivingRoom ? "Living room" : c.ToString();
 
+        private static Color ApartmentColor(List<int> owners)
+        {
+            if (owners.Count == 0) return new Color(0.48f, 0.50f, 0.54f);
+            if (owners.Count > 1) return new Color(0.80f, 0.20f, 0.20f);
+            return RoomColor(owners[0] - 1);
+        }
+
         // With the zone tool, rooms turn grey so that only the zones are coloured.
         private Color TriangleColor(int room, Zone zone)
         {
             if (room < 0) return Floor;
+            if (tool == Tool.Apartment) return ApartmentColor(Owners(room));
             if (tool == Tool.Room) return ClassColor(grid.Classes.Get(rooms, room));
             if (tool != Tool.Zone) return RoomColor(room);
             return zone == Zone.None ? new Color(0.48f, 0.50f, 0.54f) : ZoneColor(zone);
@@ -585,13 +691,18 @@ namespace EstateEmpire.Game
 
             string toolName = tool == Tool.Zone ? "Zone: " + zoneType + " (Tab to change)"
                 : tool == Tool.Room ? "Room class: " + ClassName(roomClass) + " (Tab to change)"
+                : tool == Tool.Apartment ? "Apartment " + apartment + "  (Tab: next, N: new, Delete: remove)"
                 : tool.ToString();
             GUI.Label(new Rect(10, 10, 900, 22),
-                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone   5 room class");
+                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone   5 room class   6 apartment");
             GUI.Label(new Rect(10, 30, 900, 22),
                 "Left: place  |  Right: remove  |  Wheel: zoom / drag  |  F: reset view  |  C: clear  |  F5: save  |  F9: load");
             if (Time.unscaledTime < messageUntil)
                 GUI.Label(new Rect(10, 50, 900, 22), message);
+
+            if (tool == Tool.Apartment)
+                for (int i = 0; i < apartmentLines.Count; i++)
+                    GUI.Label(new Rect(Screen.width - 290, 70 + i * 20, 280, 22), apartmentLines[i]);
 
             // Zone tool shows zone names; other tools show room areas.
             if (tool == Tool.Zone)
@@ -601,6 +712,8 @@ namespace EstateEmpire.Game
                 {
                     RoomClass c = grid.Classes.Get(rooms, i);
                     string name = c == RoomClass.None ? "" : ClassName(c) + " ";
+                    if (tool == Tool.Apartment)
+                        foreach (int id in Owners(i)) name = "#" + id + " " + name;
                     DrawLabel(labelPoints[i], name + rooms.Rooms[i].Area.ToString("0.#") + " m²");
                 }
         }

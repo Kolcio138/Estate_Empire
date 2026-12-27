@@ -31,6 +31,8 @@ namespace EstateEmpire.Core
 
         private readonly Opening[,] diagonalOpenings;
 
+        private readonly int[,,] units; // apartment number per square quarter, 0 = none
+
         public RoomClasses Classes { get; }
 
         public FloorGrid(int width, int height)
@@ -45,6 +47,7 @@ namespace EstateEmpire.Core
             zones = new Zone[width, height, 4];
             diagonalOpenings = new Opening[width, height];
             Classes = new RoomClasses(this);
+            units = new int[width, height, 4];
             horizontalOpenings = new Opening[width, height + 1];
             verticalOpenings = new Opening[width + 1, height];
         }
@@ -67,6 +70,9 @@ namespace EstateEmpire.Core
 
         public Zone GetZone(int x, int y, Side side) => zones[x, y, (int)side];
         public void SetZone(int x, int y, Side side, Zone zone) => zones[x, y, (int)side] = zone;
+
+        public int GetUnit(int x, int y, Side side) => units[x, y, (int)side];
+        public void SetUnit(int x, int y, Side side, int id) => units[x, y, (int)side] = id;
 
         public bool HasWall(Edge e) => e.Horizontal ? horizontal[e.X, e.Y] : vertical[e.X, e.Y];
 

@@ -6,18 +6,19 @@ namespace EstateEmpire.Core
 {
     /// <summary>
     /// Turns a FloorGrid into text and back. One item per line:
-    ///   EstateEmpire 2            header and format version
+    ///   EstateEmpire 3            header and format version
     ///   size width height
     ///   h x y opening             horizontal wall
     ///   v x y opening             vertical wall
     ///   d x y diagonal opening    diagonal wall
     ///   z x y side zone           one zoned quarter of a square
     ///   c class q,q,q             a room's class and the quarters it covers (since version 2)
+    ///   u x y side number         apartment of one quarter (since version 3)
     /// Rooms are not saved; they are detected again from the walls.
     /// </summary>
     public static class FloorPlanFile
     {
-        public const int Version = 2;
+        public const int Version = 3;
         private const int MaxSize = 1000;
 
         public static string Write(FloorGrid grid)
@@ -45,6 +46,10 @@ namespace EstateEmpire.Core
                     for (int s = 0; s < 4; s++)
                         if (grid.GetZone(x, y, (Side)s) != Zone.None)
                             text.Append($"z {x} {y} {(Side)s} {grid.GetZone(x, y, (Side)s)}\n");
+
+                    for (int s = 0; s < 4; s++)
+                        if (grid.GetUnit(x, y, (Side)s) != 0)
+                            text.Append($"u {x} {y} {(Side)s} {grid.GetUnit(x, y, (Side)s)}\n");
                 }
 
             foreach (RoomClasses.Entry entry in grid.Classes.Entries)
@@ -57,8 +62,8 @@ namespace EstateEmpire.Core
         public static FloorGrid Read(string text)
         {
             string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            // Version 1 files simply have no room classes, so they still load.
-            if (lines.Length < 2 || (lines[0] != "EstateEmpire 1" && lines[0] != $"EstateEmpire {Version}"))
+            // Older versions only lack newer line types, so they still load.
+            if (lines.Length < 2 || !Enumerable.Range(1, Version).Any(v => lines[0] == $"EstateEmpire {v}"))
                 throw new FormatException("Not a save file, or made by a different version.");
 
             string[] size = lines[1].Split(' ');
@@ -103,6 +108,14 @@ namespace EstateEmpire.Core
                     int x = Number(p[1], 0, grid.Width - 1);
                     int y = Number(p[2], 0, grid.Height - 1);
                     grid.SetZone(x, y, Value<Side>(p[3]), Value<Zone>(p[4]));
+                    break;
+                }
+                case "u":
+                {
+                    Expect(p, 5);
+                    int x = Number(p[1], 0, grid.Width - 1);
+                    int y = Number(p[2], 0, grid.Height - 1);
+                    grid.SetUnit(x, y, Value<Side>(p[3]), Number(p[4], 1, MaxSize));
                     break;
                 }
                 case "c":

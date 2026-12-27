@@ -6,7 +6,7 @@ namespace EstateEmpire.Core
 {
     /// <summary>
     /// Turns a FloorGrid into text and back. One item per line:
-    ///   EstateEmpire 3            header and format version
+    ///   EstateEmpire 4            header and format version
     ///   size width height
     ///   h x y opening             horizontal wall
     ///   v x y opening             vertical wall
@@ -14,11 +14,12 @@ namespace EstateEmpire.Core
     ///   z x y side zone           one zoned quarter of a square
     ///   c class q,q,q             a room's class and the quarters it covers (since version 2)
     ///   u x y side number         apartment of one quarter (since version 3)
+    ///   f type x y rotation       furniture (since version 4)
     /// Rooms are not saved; they are detected again from the walls.
     /// </summary>
     public static class FloorPlanFile
     {
-        public const int Version = 3;
+        public const int Version = 4;
         private const int MaxSize = 1000;
 
         public static string Write(FloorGrid grid)
@@ -51,6 +52,9 @@ namespace EstateEmpire.Core
                         if (grid.GetUnit(x, y, (Side)s) != 0)
                             text.Append($"u {x} {y} {(Side)s} {grid.GetUnit(x, y, (Side)s)}\n");
                 }
+
+            foreach (Furniture f in grid.Furniture)
+                text.Append($"f {f.Type} {f.X} {f.Y} {f.Rotation}\n");
 
             foreach (RoomClasses.Entry entry in grid.Classes.Entries)
                 text.Append($"c {entry.Class} {string.Join(",", entry.Quarters)}\n");
@@ -116,6 +120,17 @@ namespace EstateEmpire.Core
                     int x = Number(p[1], 0, grid.Width - 1);
                     int y = Number(p[2], 0, grid.Height - 1);
                     grid.SetUnit(x, y, Value<Side>(p[3]), Number(p[4], 1, MaxSize));
+                    break;
+                }
+                case "f":
+                {
+                    Expect(p, 5);
+                    var item = new Furniture(Value<FurnitureType>(p[1]),
+                        Number(p[2], 0, grid.Width - 1), Number(p[3], 0, grid.Height - 1),
+                        Number(p[4], 0, 3));
+                    if (item.X + item.Width > grid.Width || item.Y + item.Depth > grid.Height)
+                        throw new FormatException("Furniture outside the grid.");
+                    grid.AddFurniture(item);
                     break;
                 }
                 case "c":

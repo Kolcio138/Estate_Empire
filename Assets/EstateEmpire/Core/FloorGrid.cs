@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace EstateEmpire.Core
 {
@@ -32,6 +33,14 @@ namespace EstateEmpire.Core
         private readonly Opening[,] diagonalOpenings;
 
         private readonly int[,,] units; // apartment number per square quarter, 0 = none
+
+        private readonly List<Furniture> furniture = new List<Furniture>();
+
+        public IReadOnlyList<Furniture> Furniture => furniture;
+
+        /// <summary>Does not check the rules; see FurnitureRules.WhyNot.</summary>
+        public void AddFurniture(Furniture item) => furniture.Add(item);
+        public void RemoveFurniture(Furniture item) => furniture.Remove(item);
 
         public RoomClasses Classes { get; }
 

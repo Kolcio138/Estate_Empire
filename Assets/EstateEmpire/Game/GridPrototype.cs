@@ -14,7 +14,7 @@ namespace EstateEmpire.Game
     /// </summary>
     public class GridPrototype : MonoBehaviour
     {
-        private enum Tool { Wall, Door, Window, Zone, Room, Apartment }
+        private enum Tool { Wall, Door, Window, Zone, Room, Apartment, Furniture }
 
         private struct ZoneLabel
         {
@@ -55,6 +55,8 @@ namespace EstateEmpire.Game
         private Zone zoneType = Zone.Kitchen;
         private RoomClass roomClass = RoomClass.Bedroom;
         private int apartment = 1; // the one being edited
+        private FurnitureType furnitureType = FurnitureType.Bed;
+        private int rotation;
         private readonly HashSet<int> complete = new HashSet<int>();
         private readonly List<string> apartmentLines = new List<string>();
         private readonly Dictionary<int, List<int>> owners = new Dictionary<int, List<int>>();
@@ -107,8 +109,13 @@ namespace EstateEmpire.Game
                     if (Keyboard.current.digit5Key.wasPressedThisFrame) tool = Tool.Room;
                     if (Keyboard.current.digit6Key.wasPressedThisFrame) tool = Tool.Apartment;
                     if (tool == Tool.Apartment) HandleApartmentKeys(Keyboard.current);
+                    if (Keyboard.current.digit7Key.wasPressedThisFrame) tool = Tool.Furniture;
+                    if (tool == Tool.Furniture && Keyboard.current.rKey.wasPressedThisFrame)
+                        rotation = (rotation + 1) % 4;
                     if (Keyboard.current.tabKey.wasPressedThisFrame)
                     {
+                        if (tool == Tool.Furniture)
+                            furnitureType = (FurnitureType)(((int)furnitureType + 1) % 7);
                         if (tool == Tool.Zone) zoneType = (Zone)((int)zoneType % 3 + 1);
                         if (tool == Tool.Room) roomClass = (RoomClass)((int)roomClass % 4 + 1);
                     }
@@ -145,6 +152,7 @@ namespace EstateEmpire.Game
             else if (tool == Tool.Zone) HandleZone(mouse, px, py, inside);
             else if (tool == Tool.Room) HandleRoomClass(mouse, px, py);
             else if (tool == Tool.Apartment) HandleApartment(mouse, px, py);
+            else if (tool == Tool.Furniture) HandleFurniture(mouse, px, py);
             else HandleOpening(mouse, px, py, inside);
             Redraw(inside, px, py);
         }
@@ -199,6 +207,32 @@ namespace EstateEmpire.Game
             }
         }
 
+        // Left click places the chosen item; right click removes the one under the cursor.
+        private void HandleFurniture(Mouse mouse, float px, float py)
+        {
+            if (px < 0f || py < 0f || px >= Size || py >= Size) return;
+            int x = (int)px, y = (int)py;
+
+            if (mouse.leftButton.wasPressedThisFrame)
+            {
+                var item = new Furniture(furnitureType, x, y, rotation);
+                string reason = FurnitureRules.WhyNot(grid, rooms, item);
+                if (reason != null) Show(reason);
+                else
+                {
+                    grid.AddFurniture(item);
+                    CommitEdit();
+                }
+            }
+            else if (mouse.rightButton.wasPressedThisFrame)
+            {
+                Furniture item = FurnitureRules.At(grid, x, y);
+                if (item == null) return;
+                grid.RemoveFurniture(item);
+                CommitEdit();
+            }
+        }
+
         // Left click adds or removes the room under the cursor.
         private void HandleApartment(Mouse mouse, float px, float py)
         {
@@ -246,8 +280,11 @@ namespace EstateEmpire.Game
 
         private void CommitEdit()
         {
+            int removed = FurnitureRules.RemoveCrossed(grid);
+            if (removed > 0) Show("Removed furniture crossed by a wall: " + removed);
             grid.Classes.Prune(rooms);
             Apartments.Normalize(grid, rooms);
+            FindLabelPoints();
             UpdateApartments(true);
         }
 
@@ -294,6 +331,13 @@ namespace EstateEmpire.Game
             else if (mouse.rightButton.wasPressedThisFrame)
                 opening = Opening.None;
             else return;
+
+            if (opening == Opening.Door && !EdgePicker.PrefersDiagonal(grid, px, py)
+                && FurnitureRules.BlocksDoor(grid, EdgePicker.Nearest(grid, px, py)))
+            {
+                Show("Furniture is in the way of that door");
+                return;
+            }
 
             if (EdgePicker.PrefersDiagonal(grid, px, py))
                 grid.SetDiagonalOpening((int)px, (int)py, opening);
@@ -457,7 +501,12 @@ namespace EstateEmpire.Game
                     }
 
             labelPoints = new Vector2[roomPoints.Length];
-            for (int i = 0; i < roomPoints.Length; i++) labelPoints[i] = Middle(roomPoints[i]);
+            for (int i = 0; i < roomPoints.Length; i++)
+            {
+                List<Vector2> free = roomPoints[i].FindAll(
+                    p => FurnitureRules.At(grid, (int)p.x, (int)p.y) == null);
+                labelPoints[i] = Middle(free.Count > 0 ? free : roomPoints[i]);
+            }
 
             zoneLabels.Clear();
             foreach (var pair in zonePoints)
@@ -506,14 +555,18 @@ namespace EstateEmpire.Game
             }
         }
 
+        // Pale, slightly different shades: rooms stay distinct without looking like a class.
+        private static Color UnclassifiedColor(int room) =>
+            Color.HSVToRGB((room * 0.618034f) % 1f, 0.12f, 0.62f);
+
         private static Color ClassColor(RoomClass c)
         {
             switch (c)
             {
-                case RoomClass.Bedroom: return new Color(0.30f, 0.45f, 0.80f);
-                case RoomClass.Bathroom: return new Color(0.20f, 0.68f, 0.72f);
-                case RoomClass.Kitchen: return new Color(0.90f, 0.55f, 0.20f);
-                case RoomClass.LivingRoom: return new Color(0.25f, 0.65f, 0.45f);
+                case RoomClass.Bedroom: return new Color(0.32f, 0.42f, 0.68f);
+                case RoomClass.Bathroom: return new Color(0.18f, 0.52f, 0.56f);
+                case RoomClass.Kitchen: return new Color(0.76f, 0.54f, 0.26f);
+                case RoomClass.LivingRoom: return new Color(0.30f, 0.56f, 0.38f);
                 default: return new Color(0.48f, 0.50f, 0.54f);
             }
         }
@@ -528,13 +581,54 @@ namespace EstateEmpire.Game
             return RoomColor(owners[0] - 1);
         }
 
+        private static Color FurnitureColor(FurnitureType type)
+        {
+            switch (type)
+            {
+                case FurnitureType.Bed: return new Color(0.75f, 0.30f, 0.35f);
+                case FurnitureType.Sofa: return new Color(0.35f, 0.30f, 0.65f);
+                case FurnitureType.Table: return new Color(0.60f, 0.42f, 0.25f);
+                case FurnitureType.Toilet: return new Color(0.92f, 0.94f, 0.96f);
+                case FurnitureType.Shower: return new Color(0.55f, 0.82f, 0.95f);
+                case FurnitureType.Stove: return new Color(0.20f, 0.20f, 0.22f);
+                default: return new Color(0.70f, 0.74f, 0.78f);
+            }
+        }
+
+        // A rectangle with a darker strip along its back, which shows the rotation.
+        private void AddFurnitureShape(Furniture f, Color color)
+        {
+            const float gap = 0.12f;
+            float x0 = f.X + gap, y0 = f.Y + gap, x1 = f.X + f.Width - gap, y1 = f.Y + f.Depth - gap;
+            AddRect(x0, y0, x1, y1, color);
+
+            const float back = 0.18f;
+            var dark = new Color(color.r * 0.6f, color.g * 0.6f, color.b * 0.6f, color.a);
+            switch (f.Rotation)
+            {
+                case 0: AddRect(x0, y1 - back, x1, y1, dark); break;
+                case 1: AddRect(x1 - back, y0, x1, y1, dark); break;
+                case 2: AddRect(x0, y0, x1, y0 + back, dark); break;
+                default: AddRect(x0, y0, x0 + back, y1, dark); break;
+            }
+        }
+
+        private void AddRect(float x0, float y0, float x1, float y1, Color color)
+        {
+            AddTriangle(new Vector2(x0, y0), new Vector2(x0, y1), new Vector2(x1, y1), color);
+            AddTriangle(new Vector2(x0, y0), new Vector2(x1, y1), new Vector2(x1, y0), color);
+        }
+
         // With the zone tool, rooms turn grey so that only the zones are coloured.
         private Color TriangleColor(int room, Zone zone)
         {
             if (room < 0) return Floor;
             if (tool == Tool.Apartment) return ApartmentColor(Owners(room));
-            if (tool == Tool.Room) return ClassColor(grid.Classes.Get(rooms, room));
-            if (tool != Tool.Zone) return RoomColor(room);
+            if (tool != Tool.Zone)
+            {
+                RoomClass c = grid.Classes.Get(rooms, room);
+                return c == RoomClass.None ? UnclassifiedColor(room) : ClassColor(c);
+            }
             return zone == Zone.None ? new Color(0.48f, 0.50f, 0.54f) : ZoneColor(zone);
         }
 
@@ -560,6 +654,17 @@ namespace EstateEmpire.Game
             {
                 AddLine(new Vector2(i, 0), new Vector2(i, Size), 0.03f, GridLine);
                 AddLine(new Vector2(0, i), new Vector2(Size, i), 0.03f, GridLine);
+            }
+
+            foreach (Furniture f in grid.Furniture) AddFurnitureShape(f, FurnitureColor(f.Type));
+
+            // Green or red outline of the item about to be placed.
+            if (hovering && tool == Tool.Furniture && px >= 0f && py >= 0f && px < Size && py < Size
+                && FurnitureRules.At(grid, (int)px, (int)py) == null)
+            {
+                var ghost = new Furniture(furnitureType, (int)px, (int)py, rotation);
+                AddFurnitureShape(ghost, FurnitureRules.WhyNot(grid, rooms, ghost) == null
+                    ? new Color(0.3f, 0.9f, 0.4f, 0.6f) : new Color(0.95f, 0.25f, 0.2f, 0.6f));
             }
 
             for (int x = 0; x < Size; x++)
@@ -692,9 +797,10 @@ namespace EstateEmpire.Game
             string toolName = tool == Tool.Zone ? "Zone: " + zoneType + " (Tab to change)"
                 : tool == Tool.Room ? "Room class: " + ClassName(roomClass) + " (Tab to change)"
                 : tool == Tool.Apartment ? "Apartment " + apartment + "  (Tab: next, N: new, Delete: remove)"
+                : tool == Tool.Furniture ? "Furniture: " + furnitureType + "  (Tab: next, R: rotate)"
                 : tool.ToString();
             GUI.Label(new Rect(10, 10, 900, 22),
-                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone   5 room class   6 apartment");
+                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone   5 room class   6 apartment   7 furniture");
             GUI.Label(new Rect(10, 30, 900, 22),
                 "Left: place  |  Right: remove  |  Wheel: zoom / drag  |  F: reset view  |  C: clear  |  F5: save  |  F9: load");
             if (Time.unscaledTime < messageUntil)
@@ -703,6 +809,23 @@ namespace EstateEmpire.Game
             if (tool == Tool.Apartment)
                 for (int i = 0; i < apartmentLines.Count; i++)
                     GUI.Label(new Rect(Screen.width - 290, 70 + i * 20, 280, 22), apartmentLines[i]);
+
+            // Furniture names are shown while furnishing; room labels would cover them.
+            if (tool == Tool.Furniture)
+            {
+                Color normal = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.5f);
+                for (int i = 0; i < rooms.Rooms.Count; i++)
+                {
+                    RoomClass c = grid.Classes.Get(rooms, i);
+                    if (c != RoomClass.None) DrawLabel(labelPoints[i], ClassName(c));
+                }
+                GUI.color = normal;
+
+                foreach (Furniture f in grid.Furniture)
+                    DrawLabel(new Vector2(f.X + f.Width / 2f, f.Y + f.Depth / 2f), f.Type.ToString());
+                return;
+            }
 
             // Zone tool shows zone names; other tools show room areas.
             if (tool == Tool.Zone)

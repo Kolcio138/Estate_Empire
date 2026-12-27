@@ -78,8 +78,24 @@ namespace EstateEmpire.Core
                 problems.Add("Shares a room with apartment " + other);
 
             foreach (RoomClass needed in new[] { RoomClass.Bedroom, RoomClass.Bathroom, RoomClass.Kitchen })
-                if (!mine.Any(r => grid.Classes.Get(map, r) == needed))
+            {
+                List<int> classed = mine.Where(r => grid.Classes.Get(map, r) == needed).ToList();
+                if (classed.Count == 0)
+                {
                     problems.Add("Needs a " + needed.ToString().ToLower());
+                    continue;
+                }
+
+                // One properly furnished room of each kind is enough.
+                List<FurnitureType> Missing(int room) => Furniture.RequiredFor(needed)
+                    .Where(type => !grid.Furniture.Any(f =>
+                        f.Type == type && map.RoomIndexAt(f.X, f.Y, Side.North) == room))
+                    .ToList();
+
+                if (classed.All(r => Missing(r).Count > 0))
+                    foreach (FurnitureType type in Missing(classed[0]))
+                        problems.Add(needed + " needs a " + type.ToString().ToLower());
+            }
 
             List<(int, int)> doors = Doors(grid, map);
 

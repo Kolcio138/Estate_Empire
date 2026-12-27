@@ -1,0 +1,112 @@
+using System.Collections.Generic;
+using System.Linq;
+
+namespace EstateEmpire.Core
+{
+    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge }
+
+    /// <summary>One placed item. Size is in whole squares; rotation is 0 to 3 quarter turns.</summary>
+    public class Furniture
+    {
+        public FurnitureType Type { get; }
+        public int X { get; }
+        public int Y { get; }
+        public int Rotation { get; }
+
+        public Furniture(FurnitureType type, int x, int y, int rotation)
+        {
+            Type = type;
+            X = x;
+            Y = y;
+            Rotation = rotation;
+        }
+
+        private int BaseWidth => Type == FurnitureType.Sofa ? 2 : 1;
+        private int BaseDepth => Type == FurnitureType.Bed ? 2 : 1;
+
+        public int Width => Rotation % 2 == 0 ? BaseWidth : BaseDepth;
+        public int Depth => Rotation % 2 == 0 ? BaseDepth : BaseWidth;
+
+        /// <summary>Height in metres, for the later 3D view.</summary>
+        public float Height =>
+            Type == FurnitureType.Fridge || Type == FurnitureType.Shower ? 2f
+            : Type == FurnitureType.Stove || Type == FurnitureType.Sofa ? 0.9f
+            : 0.6f;
+
+        public bool Covers(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Depth;
+
+        /// <summary>What a room of this class must contain to be usable.</summary>
+        public static FurnitureType[] RequiredFor(RoomClass roomClass)
+        {
+            switch (roomClass)
+            {
+                case RoomClass.Bedroom: return new[] { FurnitureType.Bed };
+                case RoomClass.Bathroom: return new[] { FurnitureType.Toilet, FurnitureType.Shower };
+                case RoomClass.Kitchen: return new[] { FurnitureType.Stove, FurnitureType.Fridge };
+                default: return new FurnitureType[0];
+            }
+        }
+    }
+
+    public static class FurnitureRules
+    {
+        public static Furniture At(FloorGrid grid, int x, int y) =>
+            grid.Furniture.FirstOrDefault(f => f.Covers(x, y));
+
+        /// <summary>Why the item cannot go there, or null if it can.</summary>
+        public static string WhyNot(FloorGrid grid, RoomMap map, Furniture item)
+        {
+            if (item.X < 0 || item.Y < 0 || item.X + item.Width > grid.Width || item.Y + item.Depth > grid.Height)
+                return "Outside the grid";
+
+            int room = map.RoomIndexAt(item.X, item.Y, Side.North);
+            if (room < 0) return "Furniture must be inside a room";
+
+            for (int x = item.X; x < item.X + item.Width; x++)
+                for (int y = item.Y; y < item.Y + item.Depth; y++)
+                {
+                    if (At(grid, x, y) != null) return "Something is already there";
+                    if (grid.GetDiagonal(x, y) != Diagonal.None) return "A diagonal wall is in the way";
+                    if (map.RoomIndexAt(x, y, Side.North) != room) return "A wall is in the way";
+                    if (Edges(x, y).Any(e => grid.GetOpening(e) == Opening.Door)) return "That would block a door";
+                }
+
+            return IsCrossed(grid, item) ? "A wall is in the way" : null;
+        }
+
+        /// <summary>True if a door in this wall piece would open into furniture.</summary>
+        public static bool BlocksDoor(FloorGrid grid, Edge e)
+        {
+            bool Taken(int x, int y) =>
+                x >= 0 && y >= 0 && x < grid.Width && y < grid.Height && At(grid, x, y) != null;
+
+            return Taken(e.X, e.Y) || (e.Horizontal ? Taken(e.X, e.Y - 1) : Taken(e.X - 1, e.Y));
+        }
+
+        /// <summary>Removes items that a wall now runs through. Returns how many.</summary>
+        public static int RemoveCrossed(FloorGrid grid)
+        {
+            List<Furniture> crossed = grid.Furniture.Where(f => IsCrossed(grid, f)).ToList();
+            foreach (Furniture f in crossed) grid.RemoveFurniture(f);
+            return crossed.Count;
+        }
+
+        private static bool IsCrossed(FloorGrid grid, Furniture f)
+        {
+            for (int x = f.X; x < f.X + f.Width; x++)
+                for (int y = f.Y; y < f.Y + f.Depth; y++)
+                {
+                    if (grid.GetDiagonal(x, y) != Diagonal.None) return true;
+                    if (x > f.X && grid.HasVerticalWall(x, y)) return true;
+                    if (y > f.Y && grid.HasHorizontalWall(x, y)) return true;
+                }
+            return false;
+        }
+
+        private static Edge[] Edges(int x, int y) => new[]
+        {
+            new Edge(true, x, y), new Edge(true, x, y + 1),
+            new Edge(false, x, y), new Edge(false, x + 1, y)
+        };
+    }
+}

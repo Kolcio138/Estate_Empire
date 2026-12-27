@@ -30,7 +30,7 @@ namespace EstateEmpire.Tests
 
         [TestCase("")]
         [TestCase("hello\nworld")]
-        [TestCase("EstateEmpire 4\nsize 20 20")]
+        [TestCase("EstateEmpire 5\nsize 20 20")]
         [TestCase("EstateEmpire 1\nsize 20 20\nh 99 0 None")]
         [TestCase("EstateEmpire 1\nsize 20 20\nh 1 1")]
         [TestCase("EstateEmpire 1\nsize 20 20\nd 1 1 7 None")]

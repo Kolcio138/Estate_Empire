@@ -28,6 +28,12 @@ namespace EstateEmpire.Tests
                 g.Classes.Set(map, i, classes[i]);
                 Apartments.SetRoom(g, map, i, 1);
             }
+
+            g.AddFurniture(new Furniture(FurnitureType.Bed, 3, 2, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Toilet, 6, 2, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Shower, 6, 4, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Stove, 9, 2, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Fridge, 10, 2, 0));
             return g;
         }
 

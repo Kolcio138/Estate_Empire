@@ -1,0 +1,113 @@
+using System.Collections.Generic;
+using System.Linq;
+
+namespace EstateEmpire.Core
+{
+    /// <summary>The starting building and what an owner may change. Numbers are provisional.</summary>
+    public static class Career
+    {
+        public const int StartMoney = 1500;
+        public const int ApartmentPrice = 4000;
+        public const int FirstApartment = 1;
+
+        /// <summary>Four 6 x 6 m apartments around a corridor. Apartment 1 is full of junk.</summary>
+        public static FloorGrid Building()
+        {
+            var g = new FloorGrid(20, 20);
+
+            void Across(int x0, int x1, int y) { for (int x = x0; x < x1; x++) g.SetHorizontalWall(x, y, true); }
+            void Up(int x, int y0, int y1) { for (int y = y0; y < y1; y++) g.SetVerticalWall(x, y, true); }
+            void DoorUp(int x, int y) => g.SetOpening(new Edge(false, x, y), Opening.Door);
+
+            foreach (int y in new[] { 4, 10, 16 }) Across(4, 17, y);
+            foreach (int x in new[] { 4, 9, 11, 17 }) Up(x, 4, 16);
+            // The corridor is one long room with a front door.
+            g.SetHorizontalWall(9, 10, false);
+            g.SetHorizontalWall(10, 10, false);
+            g.SetOpening(new Edge(true, 9, 4), Opening.Door);
+
+            foreach (int y in new[] { 4, 10 })
+                foreach (bool left in new[] { true, false })
+                {
+                    int entrance = left ? 9 : 11;
+                    int inner = left ? 6 : 15; // wall between the kitchen and the small rooms
+                    Up(inner, y, y + 6);
+                    Across(left ? 4 : 15, left ? 6 : 17, y + 3);
+                    DoorUp(entrance, y + 2);
+                    DoorUp(inner, y + 1);
+                    DoorUp(inner, y + 4);
+                    g.SetOpening(new Edge(false, left ? 4 : 17, y + 4), Opening.Window);
+                }
+
+            RoomMap map = RoomDetector.Detect(g);
+            int number = FirstApartment;
+            foreach (int y in new[] { 4, 10 })
+                foreach (bool left in new[] { true, false })
+                {
+                    var rooms = new[]
+                    {
+                        (map.RoomIndexAt(left ? 7 : 12, y, Side.North), RoomClass.Kitchen),
+                        (map.RoomIndexAt(left ? 4 : 16, y, Side.North), RoomClass.Bathroom),
+                        (map.RoomIndexAt(left ? 4 : 16, y + 4, Side.North), RoomClass.Bedroom)
+                    };
+                    foreach (var (room, roomClass) in rooms)
+                    {
+                        g.Classes.Set(map, room, roomClass);
+                        Apartments.SetRoom(g, map, room, number);
+                    }
+                    number++;
+                }
+
+            foreach (var (x, y) in new[] { (4, 4), (4, 5), (4, 8), (4, 9), (7, 4), (8, 8), (7, 9) })
+                g.AddFurniture(new Furniture(FurnitureType.Junk, x, y, (x + y) % 4));
+
+            return g;
+        }
+
+        /// <summary>True if the edit changed nothing outside the owned apartments.</summary>
+        public static bool OnlyOwnChanged(FloorGrid before, FloorGrid after, ICollection<int> owned)
+        {
+            bool Mine(int x, int y, Side side) =>
+                x >= 0 && y >= 0 && x < before.Width && y < before.Height
+                && owned.Contains(before.GetUnit(x, y, side));
+            bool Square(int x, int y) => Enumerable.Range(0, 4).All(s => Mine(x, y, (Side)s));
+            bool SameEdge(Edge e) =>
+                before.HasWall(e) == after.HasWall(e) && before.GetOpening(e) == after.GetOpening(e);
+
+            for (int x = 0; x <= before.Width; x++)
+                for (int y = 0; y <= before.Height; y++)
+                {
+                    if (x < before.Width && !(Mine(x, y - 1, Side.North) && Mine(x, y, Side.South))
+                        && !SameEdge(new Edge(true, x, y))) return false;
+                    if (y < before.Height && !(Mine(x - 1, y, Side.East) && Mine(x, y, Side.West))
+                        && !SameEdge(new Edge(false, x, y))) return false;
+                }
+
+            RoomMap oldRooms = RoomDetector.Detect(before), newRooms = RoomDetector.Detect(after);
+            for (int x = 0; x < before.Width; x++)
+                for (int y = 0; y < before.Height; y++)
+                {
+                    if (!Square(x, y) && (before.GetDiagonal(x, y) != after.GetDiagonal(x, y)
+                        || before.GetDiagonalOpening(x, y) != after.GetDiagonalOpening(x, y))) return false;
+
+                    for (int s = 0; s < 4; s++)
+                    {
+                        var side = (Side)s;
+                        if (before.GetUnit(x, y, side) != after.GetUnit(x, y, side)) return false;
+                        if (Mine(x, y, side)) continue;
+                        int a = oldRooms.RoomIndexAt(x, y, side), b = newRooms.RoomIndexAt(x, y, side);
+                        if ((a < 0 ? RoomClass.None : before.Classes.Get(oldRooms, a))
+                            != (b < 0 ? RoomClass.None : after.Classes.Get(newRooms, b))) return false;
+                    }
+                }
+
+            string Name(Furniture f) => f.Type + " " + f.X + " " + f.Y + " " + f.Rotation;
+            var old = before.Furniture.Select(Name).ToList();
+            var now = after.Furniture.Select(Name).ToList();
+            return before.Furniture.Where(f => !now.Contains(Name(f)))
+                .Concat(after.Furniture.Where(f => !old.Contains(Name(f))))
+                .All(f => Enumerable.Range(f.X, f.Width).All(x =>
+                    Enumerable.Range(f.Y, f.Depth).All(y => Square(x, y))));
+        }
+    }
+}

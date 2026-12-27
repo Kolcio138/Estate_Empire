@@ -39,7 +39,12 @@ namespace EstateEmpire.Core
 
         public int Day { get; private set; } = 1;
         public const int StartMoney = 3000;
-        public int Money { get; private set; } = StartMoney;
+        public int Money { get; private set; }
+
+        public Tenancy(int money = StartMoney)
+        {
+            Money = money;
+        }
 
         /// <summary>Pays if there is enough. A negative amount is a refund.</summary>
         public bool TrySpend(int amount)

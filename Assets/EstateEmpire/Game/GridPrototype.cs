@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using EstateEmpire.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -57,6 +58,9 @@ namespace EstateEmpire.Game
         private Tool lastBuildTool = Tool.Wall;
         private bool fast;
         private readonly TenantChatter chatter = new TenantChatter();
+        private bool career = true;
+        private readonly HashSet<int> owned = new HashSet<int>();
+        private float restartClickedUntil;
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
         private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 250);
         private const float TopBar = 40f;
@@ -103,7 +107,23 @@ namespace EstateEmpire.Game
             gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
             gameObject.AddComponent<MeshRenderer>().sharedMaterial = material;
 
-            grid = new FloorGrid(Size, Size);
+            NewGame();
+        }
+
+        private void NewGame()
+        {
+            stroke = null;
+            zoneStroke = null;
+            beforeEdit = null;
+            tenantShown = 0;
+            grid = career ? Career.Building() : new FloorGrid(Size, Size);
+            tenancy = career ? new Tenancy(Career.StartMoney) : new Tenancy();
+            owned.Clear();
+            if (career) owned.Add(Career.FirstApartment);
+            apartment = 1;
+            tool = Tool.View;
+            lastBuildTool = career ? Tool.Furniture : Tool.Wall;
+            complete.Clear();
             Detect();
             UpdateApartments(false);
         }
@@ -121,7 +141,7 @@ namespace EstateEmpire.Game
             if (dayTimer >= SecondsPerDay && stroke == null && zoneStroke == null)
             {
                 dayTimer = 0f;
-                List<int> movedIn = tenancy.NextDay(complete, ScoreOf, out List<int> left);
+                List<int> movedIn = tenancy.NextDay(complete.Where(id => !career || owned.Contains(id)), ScoreOf, out List<int> left);
                 foreach (int id in movedIn)
                     Show("A tenant moved into apartment " + id);
                 foreach (int id in left)
@@ -165,23 +185,18 @@ namespace EstateEmpire.Game
                 }
                 if (Keyboard.current.spaceKey.wasPressedThisFrame) paused = !paused;
                 if (tool != Tool.View && Keyboard.current.cKey.wasPressedThisFrame)
-                {
-                    tenancy = new Tenancy();
-                    stroke = null;
-                    zoneStroke = null;
-                    grid = new FloorGrid(Size, Size);
-                    apartment = 1;
-                    complete.Clear();
-                    Detect();
-                    UpdateApartments(false);
-                }
+                    NewGame();
                 if (Keyboard.current.fKey.wasPressedThisFrame) ResetView();
                 if (stroke == null && zoneStroke == null)
                 {
-                    if (Keyboard.current.f5Key.wasPressedThisFrame) Save();
-                    if (Keyboard.current.f9Key.wasPressedThisFrame) Load();
+                    // The career is not saved yet.
+                    if (!career && Keyboard.current.f5Key.wasPressedThisFrame) Save();
+                    if (!career && Keyboard.current.f9Key.wasPressedThisFrame) Load();
                 }
             }
+
+            // Apartments are fixed in the career building.
+            if (career && tool == Tool.Apartment) tool = Tool.View;
 
             Mouse mouse = Mouse.current;
             if (mouse == null) return;
@@ -388,6 +403,15 @@ namespace EstateEmpire.Game
                 Detect();
                 UpdateApartments(false);
                 Show("Occupied: end the lease before changing the layout");
+                return;
+            }
+            if (career && beforeEdit != null
+                && !Career.OnlyOwnChanged(FloorPlanFile.Read(beforeEdit), grid, owned))
+            {
+                grid = FloorPlanFile.Read(beforeEdit);
+                Detect();
+                UpdateApartments(false);
+                Show("You can only change the inside of your own apartment");
                 return;
             }
             if (beforeEdit != null)
@@ -724,6 +748,7 @@ namespace EstateEmpire.Game
         {
             switch (type)
             {
+                case FurnitureType.Junk: return new Color(0.36f, 0.30f, 0.22f);
                 case FurnitureType.Bed: return new Color(0.75f, 0.30f, 0.35f);
                 case FurnitureType.Sofa: return new Color(0.35f, 0.30f, 0.65f);
                 case FurnitureType.Table: return new Color(0.60f, 0.42f, 0.25f);
@@ -956,6 +981,18 @@ namespace EstateEmpire.Game
             if (GUILayout.Button(paused ? "Resume" : "Pause", GUILayout.Width(70))) paused = !paused;
             if (GUILayout.Button(fast ? "Speed 3x" : "Speed 1x", GUILayout.Width(80))) fast = !fast;
             GUILayout.FlexibleSpace();
+            bool sure = Time.unscaledTime < restartClickedUntil;
+            string other = career ? "Free build" : "Career";
+            if (GUILayout.Button(sure ? "Restart? Click again" : other, GUILayout.Width(140)))
+            {
+                if (sure)
+                {
+                    career = !career;
+                    restartClickedUntil = 0f;
+                    NewGame();
+                }
+                else restartClickedUntil = Time.unscaledTime + 3f;
+            }
             if (GUILayout.Button(tool == Tool.View ? "Build (B)" : "Done building (B)", GUILayout.Width(140))
                 && stroke == null && zoneStroke == null)
                 ToggleBuild();
@@ -1005,6 +1042,7 @@ namespace EstateEmpire.Game
             string[] names = { "Wall", "Door", "Window", "Zone", "Room type", "Apartment", "Furniture" };
             for (int i = 0; i < names.Length; i++)
             {
+                if (career && (Tool)i == Tool.Apartment) continue;
                 GUI.enabled = (int)tool != i;
                 if (GUILayout.Button((i + 1) + " " + names[i]) && stroke == null && zoneStroke == null)
                     tool = (Tool)i;
@@ -1068,6 +1106,20 @@ namespace EstateEmpire.Game
                     : "Looking for tenant";
 
                 GUILayout.BeginVertical(GUI.skin.box);
+                if (career && !owned.Contains(id))
+                {
+                    GUILayout.Label("Apartment " + id + ": for sale");
+                    GUI.enabled = tenancy.Money >= Career.ApartmentPrice;
+                    if (GUILayout.Button("Buy for " + Career.ApartmentPrice)
+                        && tenancy.TrySpend(Career.ApartmentPrice))
+                    {
+                        owned.Add(id);
+                        Show("You bought apartment " + id);
+                    }
+                    GUI.enabled = true;
+                    GUILayout.EndVertical();
+                    continue;
+                }
                 if (GUILayout.Button((id == apartment ? "> " : "") + "Apartment " + id + ": " + status))
                 {
                     selected = id;
@@ -1134,6 +1186,10 @@ namespace EstateEmpire.Game
                 };
 
             DrawTopBar();
+            if (career && Time.unscaledTime >= messageUntil
+                && grid.Furniture.Any(f => f.Type == FurnitureType.Junk))
+                GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26),
+                    "Your apartment (1) is full of junk. Press B, pick Furniture, right-click to throw it out.");
             if (tool != Tool.View) DrawBuildBar();
             if (Time.unscaledTime < messageUntil)
                 GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26), message);

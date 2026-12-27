@@ -11,7 +11,6 @@ namespace EstateEmpire.Core
     public class Tenancy
     {
         public const int DefaultRent = 800;
-        public const int MaxRent = 1000; // the most any tenant will pay per month
         public const int RentStep = 50;
         public const int DaysPerMonth = 7;
         public const int MoveInScore = 50;
@@ -164,7 +163,7 @@ namespace EstateEmpire.Core
 
             var movedIn = complete
                 .Where(id => !IsOccupied(id) && !gone.Contains(id) && IsListed(id)
-                    && Rent(id) <= MaxRent && score(id) >= MoveInScore)
+                    && score(id) >= MoveInScore)
                 .ToList();
             foreach (int id in movedIn)
             {

@@ -38,8 +38,15 @@ namespace EstateEmpire.Tests
         public void TooExpensiveStaysEmpty()
         {
             var t = new Tenancy();
-            t.SetRent(1, 1050);
-            Assert.That(Next(t), Is.Empty);
+            Assert.That(Next(t, Tenancy.MoveInScore - 1), Is.Empty);
+        }
+
+        [Test]
+        public void AHighRentIsAcceptedIfTheHomeIsWorthIt()
+        {
+            var t = new Tenancy();
+            t.SetRent(1, 1200);
+            Assert.That(Next(t), Is.EqualTo(One));
         }
 
         [Test]

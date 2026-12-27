@@ -6,27 +6,27 @@ namespace EstateEmpire.Tests
 {
     public class CareerTests
     {
-        private static readonly int[] Owned = { 1 };
+        private static readonly int[] Owned = { 4 };
 
         [Test]
         public void FurnishingAfterClearingTheJunkCompletesTheApartment()
         {
             FloorGrid g = Career.Building();
             RoomMap map = RoomDetector.Detect(g);
-            Assert.That(Apartments.Problems(g, map, 1).Count > 0, Is.EqualTo(true));
+            Assert.That(Apartments.Problems(g, map, 4).Count > 0, Is.EqualTo(true));
 
-            foreach (Furniture junk in g.Furniture.ToList()) g.RemoveFurniture(junk);
+            Career.MoveOut(g, 4);
             foreach (var item in new[]
             {
-                new Furniture(FurnitureType.Toilet, 3, 4, 0), new Furniture(FurnitureType.Shower, 3, 6, 0),
-                new Furniture(FurnitureType.Bed, 3, 7, 0), new Furniture(FurnitureType.Stove, 7, 4, 0),
-                new Furniture(FurnitureType.Fridge, 8, 4, 0)
+                new Furniture(FurnitureType.Toilet, 13, 10, 0), new Furniture(FurnitureType.Shower, 13, 11, 0),
+                new Furniture(FurnitureType.Bed, 8, 10, 0), new Furniture(FurnitureType.Stove, 8, 13, 0),
+                new Furniture(FurnitureType.Fridge, 8, 14, 0)
             })
             {
                 Assert.That(FurnitureRules.WhyNot(g, map, item), Is.EqualTo(null));
                 g.AddFurniture(item);
             }
-            Assert.That(Apartments.Problems(g, map, 1), Is.Empty);
+            Assert.That(Apartments.Problems(g, map, 4), Is.Empty);
         }
 
         [Test]
@@ -58,12 +58,28 @@ namespace EstateEmpire.Tests
         {
             FloorGrid g = Career.Building();
             RoomMap map = RoomDetector.Detect(g);
-            for (int id = 2; id <= 4; id++)
+            foreach (int id in Apartments.Ids(g))
             {
+                if (id == Career.FirstApartment) continue;
                 Assert.That(Apartments.Problems(g, map, id), Is.Empty);
                 Career.MoveOut(g, id);
             }
             Assert.That(g.Furniture.All(f => f.Type == FurnitureType.Junk), Is.EqualTo(true));
+        }
+
+        [Test]
+        public void AllStartingFurnitureIsPlacedByTheRules()
+        {
+            FloorGrid g = Career.Building();
+            Career.FurnishCorner(g);
+            var items = g.Furniture.ToList();
+            foreach (Furniture f in items) g.RemoveFurniture(f);
+            RoomMap map = RoomDetector.Detect(g);
+            foreach (Furniture f in items)
+            {
+                Assert.That(FurnitureRules.WhyNot(g, map, f), Is.EqualTo(null), f.Type + " " + f.X + " " + f.Y);
+                g.AddFurniture(f);
+            }
         }
 
         [Test]
@@ -78,11 +94,15 @@ namespace EstateEmpire.Tests
         }
 
         [Test]
-        public void EveryApartmentIsSixBySix()
+        public void TenApartmentsArePricedByArea()
         {
             FloorGrid g = Career.Building();
-            for (int id = 1; id <= 4; id++)
-                Assert.That(Happiness.Area(g, id), Is.EqualTo(36f));
+            float[] areas = { 36, 36, 34, 34, 34, 36, 36, 34, 49, 49 };
+            Assert.That(Apartments.Ids(g).Count, Is.EqualTo(areas.Length));
+            for (int id = 1; id <= areas.Length; id++)
+                Assert.That(Happiness.Area(g, id), Is.EqualTo(areas[id - 1]));
+            Assert.That(Career.Price(g, 4), Is.EqualTo(8500));
+            Assert.That(Career.Price(g, 9), Is.EqualTo(12250));
         }
 
         [Test]
@@ -91,20 +111,20 @@ namespace EstateEmpire.Tests
             FloorGrid Home(int tableX, bool table)
             {
                 FloorGrid g = Career.Building();
-                foreach (Furniture junk in g.Furniture.ToList()) g.RemoveFurniture(junk);
-                g.AddFurniture(new Furniture(FurnitureType.Toilet, 3, 4, 0));
-                g.AddFurniture(new Furniture(FurnitureType.Shower, 3, 6, 0));
-                g.AddFurniture(new Furniture(FurnitureType.Bed, 3, 7, 0));
-                g.AddFurniture(new Furniture(FurnitureType.Stove, 7, 4, 0));
-                g.AddFurniture(new Furniture(FurnitureType.Fridge, 8, 4, 0));
-                if (table) g.AddFurniture(new Furniture(FurnitureType.Table, tableX, 8, 0));
+                Career.MoveOut(g, 4);
+                g.AddFurniture(new Furniture(FurnitureType.Toilet, 13, 10, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Shower, 13, 11, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Bed, 8, 10, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Stove, 8, 13, 0));
+                g.AddFurniture(new Furniture(FurnitureType.Fridge, 8, 14, 0));
+                if (table) g.AddFurniture(new Furniture(FurnitureType.Table, tableX, 14, 0));
                 return g;
             }
             bool Keeps(FloorGrid after) => FurnitureRules.TenantKeepsFurniture(
-                Home(6, true), after, RoomDetector.Detect(after), 1);
+                Home(10, true), after, RoomDetector.Detect(after), 4);
 
-            Assert.That(Keeps(Home(7, true)), Is.EqualTo(true));
-            Assert.That(Keeps(Home(6, false)), Is.EqualTo(false));
+            Assert.That(Keeps(Home(11, true)), Is.EqualTo(true));
+            Assert.That(Keeps(Home(10, false)), Is.EqualTo(false));
         }
 
         [Test]
@@ -113,15 +133,15 @@ namespace EstateEmpire.Tests
             FloorGrid before = Career.Building();
 
             FloorGrid inside = Career.Building();
-            inside.SetVerticalWall(7, 5, true);
+            inside.SetVerticalWall(10, 14, true);
             Assert.That(Career.OnlyOwnChanged(before, inside, Owned), Is.EqualTo(true));
 
             FloorGrid corridor = Career.Building();
-            corridor.SetVerticalWall(9, 7, false);
+            corridor.SetVerticalWall(2, 17, false);
             Assert.That(Career.OnlyOwnChanged(before, corridor, Owned), Is.EqualTo(false));
 
             FloorGrid neighbour = Career.Building();
-            neighbour.AddFurniture(new Furniture(FurnitureType.Table, 12, 5, 0));
+            neighbour.AddFurniture(new Furniture(FurnitureType.Table, 5, 14, 0));
             Assert.That(Career.OnlyOwnChanged(before, neighbour, Owned), Is.EqualTo(false));
         }
     }

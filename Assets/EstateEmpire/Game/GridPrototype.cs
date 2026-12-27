@@ -91,6 +91,10 @@ namespace EstateEmpire.Game
         private bool paused;
         private Vector2 focus = new Vector2(Size / 2f, Size / 2f);
         private Vector2 panelScroll;
+        private bool saleTab; // which apartment list the panel shows
+        private int pendingTab = -1;
+        private bool consoleOpen; // the cheat console, opened with the ` key
+        private string consoleText = "";
         private GUIStyle titleStyle;
         private readonly Dictionary<int, List<int>> owners = new Dictionary<int, List<int>>();
         private ZoneStroke zoneStroke;
@@ -131,7 +135,9 @@ namespace EstateEmpire.Game
             tenancy = career ? new Tenancy(Career.StartMoney) : new Tenancy(SandboxMoney);
             owned.Clear();
             if (career) owned.Add(Career.FirstApartment);
-            apartment = 1;
+            apartment = career ? Career.FirstApartment : 1;
+            saleTab = false;
+            panelScroll = Vector2.zero;
             tool = Tool.View;
             lastBuildTool = career ? Tool.Furniture : Tool.Wall;
             complete.Clear();
@@ -155,6 +161,7 @@ namespace EstateEmpire.Game
                 else if (escape && started) menuOpen = false;
                 return; // the game is paused behind the menu
             }
+            if (UpdateConsole(escape)) escape = false;
             if (escape && stroke == null && zoneStroke == null)
             {
                 OpenMenu();
@@ -187,11 +194,12 @@ namespace EstateEmpire.Game
             // Remember the plan as it was, in case an edit touches an occupied apartment.
             bool clicked = Mouse.current != null && (Mouse.current.leftButton.wasPressedThisFrame
                 || Mouse.current.rightButton.wasPressedThisFrame);
-            bool deleting = tool != Tool.View && Keyboard.current != null && Keyboard.current.deleteKey.wasPressedThisFrame;
+            bool deleting = !consoleOpen && tool != Tool.View && Keyboard.current != null && Keyboard.current.deleteKey.wasPressedThisFrame;
             if (stroke == null && zoneStroke == null && (clicked || deleting))
                 beforeEdit = FloorPlanFile.Write(grid);
 
-            if (Keyboard.current != null)
+            // Typing in the console must not trigger the game's shortcuts.
+            if (Keyboard.current != null && !consoleOpen)
             {
                 if (stroke == null && zoneStroke == null
                     && Keyboard.current.bKey.wasPressedThisFrame) ToggleBuild();
@@ -288,6 +296,7 @@ namespace EstateEmpire.Game
             if (tenantShown != 0)
             {
                 apartment = tenantShown;
+                ShowTabOfSelected();
                 UpdateApartments(false);
                 return;
             }
@@ -296,8 +305,11 @@ namespace EstateEmpire.Game
             List<int> ids = Apartments.InRoom(grid, rooms, room);
             if (ids.Count == 0) return;
             apartment = ids[0];
+            ShowTabOfSelected();
             UpdateApartments(false);
         }
+
+        private void ShowTabOfSelected() => saleTab = career && !owned.Contains(apartment);
 
         private void HandleStroke(Mouse mouse, float px, float py, bool inside)
         {
@@ -728,7 +740,8 @@ namespace EstateEmpire.Game
                 held = null;
                 tenantShown = 0;
                 dayTimer = 0f;
-                apartment = 1;
+                apartment = owned.Count > 0 ? owned.Min() : 1;
+                saleTab = false;
                 complete.Clear();
                 Detect();
                 UpdateApartments(false);
@@ -1237,79 +1250,63 @@ namespace EstateEmpire.Game
 
             GUILayout.Label("Apartments", titleStyle);
 
-            panelScroll = GUILayout.BeginScrollView(panelScroll);
+            // Decided before drawing and changed after it, so the controls stay the same meanwhile.
             int selected = apartment;
-            int bought = 0;
-            foreach (int id in apartmentIds)
+            bool sale = career && saleTab;
+            if (career)
             {
-                bool occupied = tenancy.IsOccupied(id);
-                string status = occupied ? "Occupied"
-                    : !complete.Contains(id) ? "Incomplete"
-                    : !tenancy.IsListed(id) ? "Not for rent"
-                    : tenancy.Rent(id) > Tenancy.MaxRent || ScoreOf(id) < Tenancy.MoveInScore ? "Too expensive"
-                    : "Looking for tenant";
+                int mine = apartmentIds.Count(owned.Contains);
+                int tab = GUILayout.Toolbar(sale ? 1 : 0, new[]
+                    { "Mine (" + mine + ")", "For sale (" + (apartmentIds.Count - mine) + ")" });
+                if (tab != (sale ? 1 : 0))
+                {
+                    // The other tab opens on its first apartment, so the map shows it.
+                    int first = apartmentIds.FirstOrDefault(id => owned.Contains(id) == (tab == 0));
+                    if (first != 0) selected = first;
+                    pendingTab = tab;
+                }
+            }
 
+            List<int> shown = apartmentIds.Where(id => !career || owned.Contains(id) != sale).ToList();
+
+            // As tall as its rows, up to half the window; the details follow directly below.
+            panelScroll = GUILayout.BeginScrollView(panelScroll,
+                GUILayout.Height(Mathf.Min(shown.Count * 26f + 6f, Screen.height * 0.5f)));
+            foreach (int id in shown)
+            {
+                string row = (id == apartment ? "> " : "") + id + "  ·  "
+                    + Happiness.Area(grid, id).ToString("0.#") + " m²  ·  "
+                    + (sale ? Career.Price(grid, id).ToString() : Status(id));
+                if (GUILayout.Button(row)) selected = id;
+            }
+            GUILayout.EndScrollView();
+
+            int bought = 0;
+            if (shown.Contains(apartment))
+            {
                 GUILayout.BeginVertical(GUI.skin.box);
-                if (career && !owned.Contains(id))
-                {
-                    GUILayout.Label("Apartment " + id + ": for sale");
-                    GUI.enabled = tenancy.Money >= Career.ApartmentPrice;
-                    if (GUILayout.Button("Buy for " + Career.ApartmentPrice)
-                        && tenancy.TrySpend(Career.ApartmentPrice))
-                    {
-                        bought = id; // applied after the list is drawn
-                    }
-                    GUI.enabled = true;
-                    GUILayout.EndVertical();
-                    continue;
-                }
-                if (GUILayout.Button((id == apartment ? "> " : "") + "Apartment " + id + ": " + status))
-                {
-                    selected = id;
-                }
-
-                GUILayout.BeginHorizontal();
-                GUILayout.Label("Rent " + tenancy.Rent(id) + " / month");
-                GUI.enabled = !occupied;
-                if (GUILayout.Button("-", GUILayout.Width(30)))
-                    tenancy.SetRent(id, tenancy.Rent(id) - Tenancy.RentStep);
-                if (GUILayout.Button("+", GUILayout.Width(30)))
-                    tenancy.SetRent(id, tenancy.Rent(id) + Tenancy.RentStep);
-                GUI.enabled = true;
-                GUILayout.EndHorizontal();
-
-                if (occupied) GUILayout.Label("Happiness: " + tenancy.Mood(id) + " / 100"
-                    + (tenancy.Mood(id) < Tenancy.UnhappyBelow ? "  (may leave!)" : ""));
-                else if (complete.Contains(id))
-                    GUILayout.Label("Expected happiness: " + ScoreOf(id) + " / 100");
-
-                if (id == apartment && (occupied || complete.Contains(id)))
-                {
-                    GUILayout.Label("Fair rent: about " + Happiness.FairRent(grid, id));
-                    foreach (string hint in Happiness.Hints(grid, id, tenancy.Rent(id), complete.Contains(id)))
-                        GUILayout.Label("• " + hint);
-                }
-
-                if (occupied)
-                {
-                    if (GUILayout.Button("End lease")) tenancy.EndLease(id);
-                }
-                else if (GUILayout.Button(tenancy.IsListed(id) ? "Stop renting out" : "Rent out"))
-                    tenancy.SetListed(id, !tenancy.IsListed(id));
-
-                if (id == apartment)
-                    foreach (string problem in selectedProblems) GUILayout.Label("• " + problem);
+                GUILayout.Label("Apartment " + apartment, titleStyle);
+                if (sale) bought = DrawSaleDetails(apartment);
+                else DrawOwnDetails(apartment);
                 GUILayout.EndVertical();
             }
-            if (career) DrawCornerChoice();
-            GUILayout.EndScrollView();
+            else if (shown.Count > 0) GUILayout.Label("Select an apartment.");
+
+            if (career && !sale) DrawCornerChoice();
             GUILayout.EndArea();
 
-            // Changed after drawing, so the list stays the same while it is laid out.
+            if (pendingTab >= 0)
+            {
+                saleTab = pendingTab == 1;
+                pendingTab = -1;
+                panelScroll = Vector2.zero;
+            }
             if (bought != 0)
             {
                 owned.Add(bought);
                 Career.MoveOut(grid, bought);
+                saleTab = false; // show the new home
+                selected = apartment = bought;
                 UpdateApartments(false);
                 Show("You bought apartment " + bought + " and the neighbour moved out");
             }
@@ -1318,6 +1315,65 @@ namespace EstateEmpire.Game
                 apartment = selected;
                 UpdateApartments(false);
             }
+        }
+
+        private string Status(int id) =>
+            tenancy.IsOccupied(id) ? "Occupied"
+            : !complete.Contains(id) ? "Incomplete"
+            : !tenancy.IsListed(id) ? "Not for rent"
+            : ScoreOf(id) < Tenancy.MoveInScore ? "Too expensive"
+            : "Vacant";
+
+        /// <summary>Returns the apartment if the player bought it, otherwise 0.</summary>
+        private int DrawSaleDetails(int id)
+        {
+            int price = Career.Price(grid, id);
+            GUI.enabled = tenancy.Money >= price;
+            bool buy = GUILayout.Button("Buy for " + price) && tenancy.TrySpend(price);
+            GUI.enabled = true;
+            if (!buy && tenancy.Money < price) GUILayout.Label("You need " + (price - tenancy.Money) + " more.");
+            return buy ? id : 0;
+        }
+
+        private void DrawOwnDetails(int id)
+        {
+            const int mostProblems = 3;
+            bool occupied = tenancy.IsOccupied(id);
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Rent " + tenancy.Rent(id));
+            GUI.enabled = !occupied;
+            if (GUILayout.Button("-", GUILayout.Width(30)))
+                tenancy.SetRent(id, tenancy.Rent(id) - Tenancy.RentStep);
+            if (GUILayout.Button("+", GUILayout.Width(30)))
+                tenancy.SetRent(id, tenancy.Rent(id) + Tenancy.RentStep);
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+
+            if (occupied)
+                GUILayout.Label("Happiness " + tenancy.Mood(id)
+                    + (tenancy.Mood(id) < Tenancy.UnhappyBelow ? "  (may leave!)" : ""));
+            else if (complete.Contains(id))
+                GUILayout.Label("Expected happiness " + ScoreOf(id));
+
+            if (occupied || complete.Contains(id))
+            {
+                GUILayout.Label("Fair rent about " + Happiness.FairRent(grid, id));
+                foreach (string hint in Happiness.Hints(grid, id, tenancy.Rent(id), complete.Contains(id)))
+                    GUILayout.Label("• " + hint);
+            }
+
+            // An incomplete home lists what is missing, a few lines at a time.
+            foreach (string problem in selectedProblems.Take(mostProblems)) GUILayout.Label("• " + problem);
+            if (selectedProblems.Count > mostProblems)
+                GUILayout.Label("and " + (selectedProblems.Count - mostProblems) + " more");
+
+            if (occupied)
+            {
+                if (GUILayout.Button("End lease")) tenancy.EndLease(id);
+            }
+            else if (GUILayout.Button(tenancy.IsListed(id) ? "Stop renting out" : "Rent out"))
+                tenancy.SetListed(id, !tenancy.IsListed(id));
         }
 
         private void DrawLabel(Vector2 point, string text)
@@ -1398,6 +1454,47 @@ namespace EstateEmpire.Game
             GUILayout.EndArea();
         }
 
+        // Returns true if the console used the Escape key.
+        private bool UpdateConsole(bool escape)
+        {
+            Keyboard keys = Keyboard.current;
+            if (keys == null) return false;
+            if (keys.backquoteKey.wasPressedThisFrame)
+            {
+                consoleOpen = !consoleOpen;
+                consoleText = "";
+                return false;
+            }
+            if (!consoleOpen) return false;
+            if (escape)
+            {
+                consoleOpen = false;
+                return true;
+            }
+            if (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame)
+            {
+                Show(Cheats.Run(consoleText, tenancy));
+                consoleOpen = false;
+            }
+            return false;
+        }
+
+        // Takes the place of the top bar while open.
+        private void DrawConsole()
+        {
+            var area = new Rect(0, 0, Screen.width - PanelWidth, TopBar);
+            GUI.Box(area, GUIContent.none);
+            GUILayout.BeginArea(new Rect(10, 8, area.width - 20, TopBar - 10));
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Code:", GUILayout.Width(45));
+            GUI.SetNextControlName("console");
+            // The key that opens the console must not end up in the text.
+            consoleText = GUILayout.TextField(consoleText, 40).Replace("`", "").Replace("~", "");
+            GUI.FocusControl("console");
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+        }
+
         private void OnGUI()
         {
             if (labelStyle == null)
@@ -1413,11 +1510,12 @@ namespace EstateEmpire.Game
                 return;
             }
 
-            DrawTopBar();
+            if (consoleOpen) DrawConsole();
+            else DrawTopBar();
             if (career && Time.unscaledTime >= messageUntil
                 && grid.Furniture.Any(f => f.Type == FurnitureType.Junk))
                 GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26),
-                    "Your apartment (1) is full of junk. Press B, pick Furniture, right-click to throw it out.");
+                    "Your apartment (" + Career.FirstApartment + ") is full of junk. Press B, pick Furniture, right-click to throw it out.");
             if (tool != Tool.View) DrawBuildBar();
             if (Time.unscaledTime < messageUntil)
                 GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26), message);

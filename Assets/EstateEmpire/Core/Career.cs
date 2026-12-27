@@ -8,83 +8,65 @@ namespace EstateEmpire.Core
     public static class Career
     {
         public const int StartMoney = 1500;
-        public const int ApartmentPrice = 4000;
-        public const int FirstApartment = 1;
+        public const int PricePerSquareMetre = 250;
+        public const int FirstApartment = 4; // inner left, bottom
 
-        /// <summary>Four 6 x 6 m apartments around a corridor. Apartment 1 is full of junk.</summary>
+        /// <summary>What it costs to buy an apartment.</summary>
+        public static int Price(FloorGrid g, int id) =>
+            (int)Math.Round(Happiness.Area(g, id) * PricePerSquareMetre);
+
+        /// <summary>The career floor. Your apartment is full of junk; the others are lived in.</summary>
         public static FloorGrid Building()
         {
-            var g = new FloorGrid(35, 35);
+            FloorGrid g = FloorPlanFile.Read(CareerFloor.Plan);
 
-            void Across(int x0, int x1, int y) { for (int x = x0; x < x1; x++) g.SetHorizontalWall(x, y, true); }
-            void Up(int x, int y0, int y1) { for (int y = y0; y < y1; y++) g.SetVerticalWall(x, y, true); }
-            void DoorUp(int x, int y) => g.SetOpening(new Edge(false, x, y), Opening.Door);
+            // One front door at each end of the corridor.
+            g.SetOpening(new Edge(false, 2, 16), Opening.Door);
+            g.SetOpening(new Edge(false, 33, 16), Opening.Door);
 
-            foreach (int y in new[] { 4, 10, 16 }) Across(3, 17, y);
-            foreach (int x in new[] { 3, 9, 11, 17 }) Up(x, 4, 16);
-            // The corridor is one long room with a front door.
-            g.SetHorizontalWall(9, 10, false);
-            g.SetHorizontalWall(10, 10, false);
-            g.SetOpening(new Edge(true, 9, 4), Opening.Door);
-
-            foreach (int y in new[] { 4, 10 })
-                foreach (bool left in new[] { true, false })
-                {
-                    int entrance = left ? 9 : 11;
-                    int inner = left ? 5 : 15; // wall between the kitchen and the small rooms
-                    Up(inner, y, y + 6);
-                    Across(left ? 3 : 15, left ? 5 : 17, y + 3);
-                    DoorUp(entrance, y + 2);
-                    DoorUp(inner, y + 1);
-                    DoorUp(inner, y + 4);
-                    g.SetOpening(new Edge(false, left ? 3 : 17, y + 4), Opening.Window);
-                }
-
-            RoomMap map = RoomDetector.Detect(g);
-            int number = FirstApartment;
-            foreach (int y in new[] { 4, 10 })
-                foreach (bool left in new[] { true, false })
-                {
-                    var rooms = new[]
-                    {
-                        (map.RoomIndexAt(left ? 7 : 12, y, Side.North), RoomClass.Kitchen),
-                        (map.RoomIndexAt(left ? 3 : 16, y, Side.North), RoomClass.Bathroom),
-                        (map.RoomIndexAt(left ? 3 : 16, y + 4, Side.North), RoomClass.Bedroom)
-                    };
-                    foreach (var (room, roomClass) in rooms)
-                    {
-                        g.Classes.Set(map, room, roomClass);
-                        Apartments.SetRoom(g, map, room, number);
-                    }
-                    number++;
-                }
-
-            foreach (var (x, y) in new[] { (3, 4), (3, 5), (3, 8), (3, 9), (7, 4), (8, 8), (7, 9) })
+            foreach (var (x, y) in new[] { (12, 10), (13, 11), (8, 10), (9, 12), (8, 13), (11, 14), (13, 13) })
                 g.AddFurniture(new Furniture(FurnitureType.Junk, x, y, (x + y) % 4));
 
-            foreach (int id in new[] { 2, 3, 4 }) Furnish(g, id);
+            // The floor is symmetrical, so three layouts furnish all neighbours.
+            Furnish(g, FarLayout, false, false);  // apartment 1
+            Furnish(g, FarLayout, false, true);   // 2
+            Furnish(g, FarLayout, true, false);   // 6
+            Furnish(g, FarLayout, true, true);    // 7
+            Furnish(g, InnerLayout, false, true); // 3
+            Furnish(g, InnerLayout, true, false); // 5
+            Furnish(g, InnerLayout, true, true);  // 8
+            Furnish(g, CentreLayout, false, false); // 9
+            Furnish(g, CentreLayout, false, true);  // 10
             return g;
         }
 
-        // A neighbour's belongings. Apartments on the left mirror those on the right.
-        private static void Furnish(FloorGrid g, int id)
+        // Toilet, shower, bed, stove, fridge, table and sofa for the lower left apartment of each size.
+        private static readonly (int x, int y)[] FarLayout =
+            { (2, 10), (2, 12), (7, 10), (2, 13), (2, 14), (4, 13), (6, 14) };
+        private static readonly (int x, int y)[] InnerLayout =
+            { (13, 10), (13, 11), (8, 10), (8, 13), (8, 14), (11, 14), (8, 15) };
+        private static readonly (int x, int y)[] CentreLayout =
+            { (14, 7), (14, 8), (20, 7), (14, 10), (14, 11), (17, 11), (19, 12) };
+
+        private static readonly FurnitureType[] Belongings =
         {
-            bool left = id % 2 == 1;
-            int y = id <= 2 ? 4 : 10;
+            FurnitureType.Toilet, FurnitureType.Shower, FurnitureType.Bed, FurnitureType.Stove,
+            FurnitureType.Fridge, FurnitureType.Table, FurnitureType.Sofa
+        };
 
-            void Put(FurnitureType type, int x, int dy) =>
-                g.AddFurniture(new Furniture(type, left ? 20 - x - (type == FurnitureType.Sofa ? 2 : 1) : x, y + dy, 0));
-
-            Put(FurnitureType.Toilet, 16, 0);
-            Put(FurnitureType.Shower, 16, 2);
-            Put(FurnitureType.Bed, 16, 3);
-            Put(FurnitureType.Stove, 11, 0);
-            Put(FurnitureType.Fridge, 12, 0);
-            Put(FurnitureType.Table, 12, 4);
-            Put(FurnitureType.Sofa, 11, 5);
+        // Mirrored left to right about x = 17.5, and top to bottom about y = 17.
+        private static void Furnish(FloorGrid g, (int x, int y)[] layout, bool right, bool top)
+        {
+            for (int i = 0; i < Belongings.Length; i++)
+            {
+                var item = new Furniture(Belongings[i], layout[i].x, layout[i].y, 0);
+                g.AddFurniture(new Furniture(item.Type,
+                    right ? 35 - item.X - item.Width : item.X,
+                    top ? 34 - item.Y - item.Depth : item.Y, 0));
+            }
         }
 
-        // The common corner: a table and two chairs in the corridor, between the front doors.
+        // The common corner: a table and two chairs in the central hall.
         public const int CornerPrice = 400;
         public const int CornerNeedsApartments = 2; // stands in for the other owners agreeing
 
@@ -92,9 +74,9 @@ namespace EstateEmpire.Core
 
         public static void FurnishCorner(FloorGrid g)
         {
-            g.AddFurniture(new Furniture(FurnitureType.Chair, 9, 8, 0));
-            g.AddFurniture(new Furniture(FurnitureType.Table, 9, 9, 0));
-            g.AddFurniture(new Furniture(FurnitureType.Chair, 9, 10, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 15, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Table, 17, 16, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 17, 0));
         }
 
         /// <summary>The neighbour takes everything when the apartment is sold.</summary>

@@ -20,6 +20,24 @@ namespace EstateEmpire.Core
     public static class EdgePicker
     {
         /// <summary>
+        /// True if the point is in a square with a diagonal wall, and that diagonal is
+        /// closer than the nearest straight wall.
+        /// </summary>
+        public static bool PrefersDiagonal(FloorGrid grid, float px, float py)
+        {
+            if (px < 0f || py < 0f || px >= grid.Width || py >= grid.Height) return false;
+            int x = (int)px, y = (int)py;
+            Diagonal d = grid.GetDiagonal(x, y);
+            if (d == Diagonal.None) return false;
+            if (!grid.HasWall(Nearest(grid, px, py))) return true;
+
+            float fx = px - x, fy = py - y;
+            float toEdge = Math.Min(Math.Min(fx, 1f - fx), Math.Min(fy, 1f - fy));
+            float offset = d == Diagonal.Slash ? fx - fy : fx + fy - 1f;
+            return Math.Abs(offset) / 1.41421356f < toEdge;
+        }
+
+        /// <summary>
         /// Finds the edge nearest to point (px, py). The point is clamped to the grid,
         /// so the caller decides how far outside a click is still accepted.
         /// </summary>

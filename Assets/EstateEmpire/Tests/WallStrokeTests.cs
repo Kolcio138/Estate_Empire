@@ -61,5 +61,25 @@ namespace EstateEmpire.Tests
             stroke.Extend(30f, 3f);
             Assert.That(g.HasHorizontalWall(4, 3), Is.EqualTo(true));
         }
+
+        [TestCase(2.5f, 6f, 2)]   // dragged right from the middle of a piece
+        [TestCase(2.5f, 0f, 2)]   // dragged left from the middle of a piece
+        [TestCase(2.8f, 6f, 3)]   // pressed next to a corner: starts at that corner
+        public void DragIncludesThePressedPiece(float startX, float endX, int firstPiece)
+        {
+            var g = new FloorGrid(20, 20);
+            var stroke = new WallStroke(g, startX, 3f, false);
+            stroke.Extend(endX, 3f);
+            Assert.That(g.HasHorizontalWall(firstPiece, 3), Is.EqualTo(true));
+        }
+
+        [Test]
+        public void NothingDisappearsWhenADragBegins()
+        {
+            var g = new FloorGrid(20, 20);
+            var stroke = new WallStroke(g, 2.1f, 3f, false);
+            stroke.Extend(2.55f, 3f);
+            Assert.That(g.HasHorizontalWall(2, 3), Is.EqualTo(true));
+        }
     }
 }

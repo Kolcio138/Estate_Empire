@@ -5,7 +5,7 @@ namespace EstateEmpire.Core
 {
     /// <summary>
     /// One press-drag-release action. A click changes one piece (an edge or a diagonal).
-    /// A drag draws a line from the grid corner nearest the press towards the cursor,
+    /// A drag draws a line that starts with the piece under the press and follows the cursor,
     /// horizontal, vertical or at 45 degrees, whichever matches the drag direction best.
     /// </summary>
     public class WallStroke
@@ -15,6 +15,9 @@ namespace EstateEmpire.Core
 
         /// <summary>The cursor must move this far (in metres) before a click becomes a drag.</summary>
         public const float DragThreshold = 0.4f;
+
+        // A press this close to a grid point starts the line exactly there.
+        private const float CornerSnap = 0.2f;
 
         private readonly FloorGrid grid;
         private readonly bool erase;
@@ -77,18 +80,27 @@ namespace EstateEmpire.Core
             else SetVertical(e.X, e.Y);
         }
 
+        // The end of the pressed piece that lies behind the drag, so the piece is included.
+        private static int Anchor(float p, int step, int size)
+        {
+            if (step == 0) return Corner(p, size);
+            double a = step > 0 ? Math.Floor(p + CornerSnap) : Math.Ceiling(p - CornerSnap);
+            return Math.Max(0, Math.Min(size, (int)a));
+        }
+
         private void ApplyLine(float px, float py)
         {
-            int cx = Corner(startPx, grid.Width), cy = Corner(startPy, grid.Height);
-            float dx = px - cx, dy = py - cy;
+            float dx = px - startPx, dy = py - startPy;
 
             // Snap the drag angle to the nearest of eight directions (45 degree steps).
             int octant = (int)Math.Round(Math.Atan2(dy, dx) / (Math.PI / 4));
             int stepX = Math.Sign(Math.Round(Math.Cos(octant * Math.PI / 4), 3));
             int stepY = Math.Sign(Math.Round(Math.Sin(octant * Math.PI / 4), 3));
 
-            float reach = (dx * stepX + dy * stepY) / (Math.Abs(stepX) + Math.Abs(stepY));
-            int length = (int)Math.Floor(reach + 0.5f);
+            int cx = Anchor(startPx, stepX, grid.Width), cy = Anchor(startPy, stepY, grid.Height);
+            float reach = ((px - cx) * stepX + (py - cy) * stepY) / (Math.Abs(stepX) + Math.Abs(stepY));
+            // At least one piece, so nothing blinks out when a drag begins.
+            int length = Math.Max(1, (int)Math.Floor(reach + 0.5f));
 
             for (int i = 0; i < length; i++)
             {
@@ -114,21 +126,38 @@ namespace EstateEmpire.Core
         private void SetHorizontal(int x, int y)
         {
             bool old = grid.HasHorizontalWall(x, y);
-            undo.Add(() => grid.SetHorizontalWall(x, y, old));
+            var edge = new Edge(true, x, y);
+            Opening opening = grid.GetOpening(edge);
+            undo.Add(() =>
+            {
+                grid.SetHorizontalWall(x, y, old);
+                grid.SetOpening(edge, opening);
+            });
             grid.SetHorizontalWall(x, y, !erase);
         }
 
         private void SetVertical(int x, int y)
         {
             bool old = grid.HasVerticalWall(x, y);
-            undo.Add(() => grid.SetVerticalWall(x, y, old));
+            var edge = new Edge(false, x, y);
+            Opening opening = grid.GetOpening(edge);
+            undo.Add(() =>
+            {
+                grid.SetVerticalWall(x, y, old);
+                grid.SetOpening(edge, opening);
+            });
             grid.SetVerticalWall(x, y, !erase);
         }
 
         private void SetDiagonal(int x, int y, Diagonal direction)
         {
             Diagonal old = grid.GetDiagonal(x, y);
-            undo.Add(() => grid.SetDiagonal(x, y, old));
+            Opening opening = grid.GetDiagonalOpening(x, y);
+            undo.Add(() =>
+            {
+                grid.SetDiagonal(x, y, old);
+                grid.SetDiagonalOpening(x, y, opening);
+            });
             grid.SetDiagonal(x, y, erase ? Diagonal.None : direction);
         }
     }

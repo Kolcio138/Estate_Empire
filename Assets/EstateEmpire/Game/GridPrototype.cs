@@ -12,6 +12,14 @@ namespace EstateEmpire.Game
     /// </summary>
     public class GridPrototype : MonoBehaviour
     {
+        private enum Tool { Wall, Door, Window, Zone }
+
+        private struct ZoneLabel
+        {
+            public Vector2 Point;
+            public string Text;
+        }
+
         private const int Size = 20;
         private const float ClickMargin = 0.3f;
         private const float MaxZoom = 5f;
@@ -21,6 +29,9 @@ namespace EstateEmpire.Game
         private static readonly Color GridLine = new Color(0.36f, 0.38f, 0.42f);
         private static readonly Color Wall = new Color(0.97f, 0.97f, 0.95f);
         private static readonly Color Preview = new Color(1f, 0.85f, 0.2f, 0.7f);
+
+        private static readonly Color DoorColor = new Color(0.72f, 0.46f, 0.22f);
+        private static readonly Color Glass = new Color(0.35f, 0.75f, 1f);
 
         private readonly List<Vector3> vertices = new List<Vector3>();
         private readonly List<Color> colors = new List<Color>();
@@ -36,6 +47,11 @@ namespace EstateEmpire.Game
         private WallStroke stroke;
         private bool strokeErases;
         private float zoom = 1f;
+        private Tool tool = Tool.Wall;
+        private Zone zoneType = Zone.Kitchen;
+        private ZoneStroke zoneStroke;
+        private bool zoneErases;
+        private readonly List<ZoneLabel> zoneLabels = new List<ZoneLabel>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Create()
@@ -72,9 +88,19 @@ namespace EstateEmpire.Game
         {
             if (Keyboard.current != null)
             {
+                if (stroke == null && zoneStroke == null)
+                {
+                    if (Keyboard.current.digit1Key.wasPressedThisFrame) tool = Tool.Wall;
+                    if (Keyboard.current.digit2Key.wasPressedThisFrame) tool = Tool.Door;
+                    if (Keyboard.current.digit3Key.wasPressedThisFrame) tool = Tool.Window;
+                    if (Keyboard.current.digit4Key.wasPressedThisFrame) tool = Tool.Zone;
+                    if (Keyboard.current.tabKey.wasPressedThisFrame)
+                        zoneType = (Zone)((int)zoneType % 3 + 1);
+                }
                 if (Keyboard.current.cKey.wasPressedThisFrame)
                 {
                     stroke = null;
+                    zoneStroke = null;
                     grid = new FloorGrid(Size, Size);
                     Detect();
                 }
@@ -91,7 +117,9 @@ namespace EstateEmpire.Game
             bool inside = px > -ClickMargin && px < Size + ClickMargin
                        && py > -ClickMargin && py < Size + ClickMargin;
 
-            HandleStroke(mouse, px, py, inside);
+            if (tool == Tool.Wall) HandleStroke(mouse, px, py, inside);
+            else if (tool == Tool.Zone) HandleZone(mouse, px, py, inside);
+            else HandleOpening(mouse, px, py, inside);
             Redraw(inside, px, py);
         }
 
@@ -123,6 +151,53 @@ namespace EstateEmpire.Game
 
             var button = strokeErases ? mouse.rightButton : mouse.leftButton;
             if (!button.isPressed) stroke = null;
+        }
+
+        // Left click cuts the chosen opening into a wall; right click makes the wall solid again.
+        private void HandleOpening(Mouse mouse, float px, float py, bool inside)
+        {
+            if (!inside) return;
+            Opening opening;
+            if (mouse.leftButton.wasPressedThisFrame)
+                opening = tool == Tool.Door ? Opening.Door : Opening.Window;
+            else if (mouse.rightButton.wasPressedThisFrame)
+                opening = Opening.None;
+            else return;
+
+            if (EdgePicker.PrefersDiagonal(grid, px, py))
+                grid.SetDiagonalOpening((int)px, (int)py, opening);
+            else
+                grid.SetOpening(EdgePicker.Nearest(grid, px, py), opening);
+        }
+
+        // Left drag paints a zone rectangle, right drag clears one.
+        private void HandleZone(Mouse mouse, float px, float py, bool inside)
+        {
+            bool left = mouse.leftButton.wasPressedThisFrame;
+            bool right = mouse.rightButton.wasPressedThisFrame;
+
+            if (zoneStroke == null)
+            {
+                if (!inside || (!left && !right)) return;
+                zoneErases = right;
+                zoneStroke = new ZoneStroke(grid, rooms, px, py, zoneErases ? Zone.None : zoneType);
+                FindLabelPoints();
+                return;
+            }
+
+            if (!zoneErases && right)
+            {
+                zoneStroke.Cancel();
+                zoneStroke = null;
+                FindLabelPoints();
+                return;
+            }
+
+            zoneStroke.Extend(px, py);
+            FindLabelPoints();
+
+            var button = zoneErases ? mouse.rightButton : mouse.leftButton;
+            if (!button.isPressed) zoneStroke = null;
         }
 
         // Mouse wheel zooms towards the cursor. Holding the wheel button drags the view.
@@ -167,12 +242,11 @@ namespace EstateEmpire.Game
             FindLabelPoints();
         }
 
-        // Each label sits on the room's own triangle closest to its average position,
-        // so it stays inside L-shaped and ring-shaped rooms.
         private void FindLabelPoints()
         {
-            var points = new List<Vector2>[rooms.Rooms.Count];
-            for (int i = 0; i < points.Length; i++) points[i] = new List<Vector2>();
+            var roomPoints = new List<Vector2>[rooms.Rooms.Count];
+            for (int i = 0; i < roomPoints.Length; i++) roomPoints[i] = new List<Vector2>();
+            var zonePoints = new Dictionary<(int room, Zone zone), List<Vector2>>();
 
             for (int x = 0; x < Size; x++)
                 for (int y = 0; y < Size; y++)
@@ -181,22 +255,39 @@ namespace EstateEmpire.Game
                         int id = rooms.RoomIndexAt(x, y, (Side)s);
                         if (id < 0) continue;
                         Corners((Side)s, out Vector2 a, out Vector2 b);
-                        Vector2 centre = (a + b + new Vector2(0.5f, 0.5f)) / 3f;
-                        points[id].Add(new Vector2(x, y) + centre);
+                        Vector2 point = new Vector2(x, y) + (a + b + new Vector2(0.5f, 0.5f)) / 3f;
+                        roomPoints[id].Add(point);
+
+                        Zone zone = grid.GetZone(x, y, (Side)s);
+                        if (zone == Zone.None) continue;
+                        if (!zonePoints.TryGetValue((id, zone), out List<Vector2> list))
+                            zonePoints[(id, zone)] = list = new List<Vector2>();
+                        list.Add(point);
                     }
 
-            labelPoints = new Vector2[points.Length];
-            for (int i = 0; i < points.Length; i++)
-            {
-                Vector2 average = Vector2.zero;
-                foreach (Vector2 p in points[i]) average += p;
-                average /= points[i].Count;
+            labelPoints = new Vector2[roomPoints.Length];
+            for (int i = 0; i < roomPoints.Length; i++) labelPoints[i] = Middle(roomPoints[i]);
 
-                Vector2 best = points[i][0];
-                foreach (Vector2 p in points[i])
-                    if ((p - average).sqrMagnitude < (best - average).sqrMagnitude) best = p;
-                labelPoints[i] = best;
-            }
+            zoneLabels.Clear();
+            foreach (var pair in zonePoints)
+                zoneLabels.Add(new ZoneLabel
+                {
+                    Point = Middle(pair.Value),
+                    Text = pair.Key.zone + " " + (pair.Value.Count * 0.25f).ToString("0.#") + " m²"
+                });
+        }
+
+        // The listed point closest to the average, so a label stays inside odd shapes.
+        private static Vector2 Middle(List<Vector2> points)
+        {
+            Vector2 average = Vector2.zero;
+            foreach (Vector2 p in points) average += p;
+            average /= points.Count;
+
+            Vector2 best = points[0];
+            foreach (Vector2 p in points)
+                if ((p - average).sqrMagnitude < (best - average).sqrMagnitude) best = p;
+            return best;
         }
 
         // The two square corners that, with the centre, form the triangle on this side.
@@ -214,6 +305,24 @@ namespace EstateEmpire.Game
         private static Color RoomColor(int index) =>
             Color.HSVToRGB((index * 0.618034f + 0.55f) % 1f, 0.55f, 0.75f);
 
+        private static Color ZoneColor(Zone zone)
+        {
+            switch (zone)
+            {
+                case Zone.Kitchen: return new Color(0.90f, 0.55f, 0.20f);
+                case Zone.Dining: return new Color(0.70f, 0.40f, 0.75f);
+                default: return new Color(0.25f, 0.65f, 0.45f);
+            }
+        }
+
+        // With the zone tool, rooms turn grey so that only the zones are coloured.
+        private Color TriangleColor(int room, Zone zone)
+        {
+            if (room < 0) return Floor;
+            if (tool != Tool.Zone) return RoomColor(room);
+            return zone == Zone.None ? new Color(0.48f, 0.50f, 0.54f) : ZoneColor(zone);
+        }
+
         // Everything is one mesh; later triangles are drawn on top of earlier ones.
         private void Redraw(bool hovering, float px, float py)
         {
@@ -229,7 +338,7 @@ namespace EstateEmpire.Game
                         Corners((Side)s, out Vector2 a, out Vector2 b);
                         var origin = new Vector2(x, y);
                         AddTriangle(origin + a, origin + b, origin + new Vector2(0.5f, 0.5f),
-                            id < 0 ? Floor : RoomColor(id));
+                            TriangleColor(id, grid.GetZone(x, y, (Side)s)));
                     }
 
             for (int i = 0; i <= Size; i++)
@@ -240,24 +349,34 @@ namespace EstateEmpire.Game
 
             for (int x = 0; x < Size; x++)
                 for (int y = 0; y <= Size; y++)
-                    if (grid.HasHorizontalWall(x, y)) AddEdge(new Edge(true, x, y), Wall);
+                    if (grid.HasHorizontalWall(x, y)) AddWall(new Edge(true, x, y));
 
             for (int x = 0; x <= Size; x++)
                 for (int y = 0; y < Size; y++)
-                    if (grid.HasVerticalWall(x, y)) AddEdge(new Edge(false, x, y), Wall);
+                    if (grid.HasVerticalWall(x, y)) AddWall(new Edge(false, x, y));
 
             for (int x = 0; x < Size; x++)
                 for (int y = 0; y < Size; y++)
                 {
                     Diagonal d = grid.GetDiagonal(x, y);
-                    if (d == Diagonal.Slash)
-                        AddLine(new Vector2(x, y), new Vector2(x + 1, y + 1), 0.16f, Wall);
-                    else if (d == Diagonal.Backslash)
-                        AddLine(new Vector2(x, y + 1), new Vector2(x + 1, y), 0.16f, Wall);
+                    if (d == Diagonal.None) continue;
+                    DiagonalEnds(x, y, d, out Vector2 from, out Vector2 to);
+                    DrawWall(from, to, grid.GetDiagonalOpening(x, y));
                 }
 
             // Highlight what a click here would affect.
-            if (hovering && stroke == null)
+            if (hovering && (tool == Tool.Door || tool == Tool.Window))
+            {
+                Edge e = EdgePicker.Nearest(grid, px, py);
+                if (EdgePicker.PrefersDiagonal(grid, px, py))
+                {
+                    DiagonalEnds((int)px, (int)py, grid.GetDiagonal((int)px, (int)py),
+                        out Vector2 from, out Vector2 to);
+                    AddLine(from, to, 0.16f, Preview);
+                }
+                else if (grid.HasWall(e)) AddEdge(e, Preview);
+            }
+            else if (hovering && tool == Tool.Wall && stroke == null)
             {
                 if (WallStroke.PicksDiagonal(grid, px, py))
                 {
@@ -274,6 +393,39 @@ namespace EstateEmpire.Game
             mesh.SetVertices(vertices);
             mesh.SetColors(colors);
             mesh.SetTriangles(indices, 0);
+        }
+
+        private void AddWall(Edge e)
+        {
+            var from = new Vector2(e.X, e.Y);
+            Vector2 to = from + (e.Horizontal ? Vector2.right : Vector2.up);
+            DrawWall(from, to, grid.GetOpening(e));
+        }
+
+        private static void DiagonalEnds(int x, int y, Diagonal d, out Vector2 from, out Vector2 to)
+        {
+            bool slash = d == Diagonal.Slash;
+            from = new Vector2(x, slash ? y : y + 1);
+            to = new Vector2(x + 1, slash ? y + 1 : y);
+        }
+
+        // Works for straight and diagonal wall pieces.
+        private void DrawWall(Vector2 from, Vector2 to, Opening opening)
+        {
+            Vector2 step = to - from;
+
+            if (opening == Opening.Door)
+            {
+                // Short wall ends with a door panel between them.
+                AddLine(from, from + step * 0.07f, 0.16f, Wall);
+                AddLine(from + step * 0.93f, to, 0.16f, Wall);
+                AddLine(from + step * 0.2f, from + step * 0.8f, 0.1f, DoorColor);
+                return;
+            }
+
+            AddLine(from, to, 0.16f, Wall);
+            if (opening == Opening.Window)
+                AddLine(from + step * 0.15f, from + step * 0.85f, 0.08f, Glass);
         }
 
         private void AddEdge(Edge e, Color color)
@@ -307,6 +459,12 @@ namespace EstateEmpire.Game
             colors.Add(color);
         }
 
+        private void DrawLabel(Vector2 point, string text)
+        {
+            Vector3 s = view.WorldToScreenPoint(new Vector3(point.x, 0f, point.y));
+            GUI.Label(new Rect(s.x - 80, Screen.height - s.y - 11, 160, 22), text, labelStyle);
+        }
+
         private void OnGUI()
         {
             if (labelStyle == null)
@@ -316,15 +474,18 @@ namespace EstateEmpire.Game
                     fontStyle = FontStyle.Bold
                 };
 
+            string toolName = tool == Tool.Zone ? "Zone: " + zoneType + " (Tab to change)" : tool.ToString();
             GUI.Label(new Rect(10, 10, 900, 22),
-                "Left: build (edge = wall, middle = diagonal)  |  Right: erase  |  Wheel: zoom / drag  |  F: reset  |  C: clear");
+                "Tool: " + toolName + "   |   1 wall   2 door   3 window   4 zone");
+            GUI.Label(new Rect(10, 30, 900, 22),
+                "Left: place  |  Right: remove  |  Wheel: zoom / drag  |  F: reset view  |  C: clear");
 
-            for (int i = 0; i < rooms.Rooms.Count; i++)
-            {
-                Vector3 s = view.WorldToScreenPoint(new Vector3(labelPoints[i].x, 0f, labelPoints[i].y));
-                GUI.Label(new Rect(s.x - 40, Screen.height - s.y - 11, 80, 22),
-                    rooms.Rooms[i].Area.ToString("0.#") + " m²", labelStyle);
-            }
+            // Zone tool shows zone names; other tools show room areas.
+            if (tool == Tool.Zone)
+                foreach (ZoneLabel zone in zoneLabels) DrawLabel(zone.Point, zone.Text);
+            else
+                for (int i = 0; i < rooms.Rooms.Count; i++)
+                    DrawLabel(labelPoints[i], rooms.Rooms[i].Area.ToString("0.#") + " m²");
         }
     }
 }

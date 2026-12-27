@@ -26,10 +26,13 @@ namespace EstateEmpire.Core
             + (Has(grid, id, FurnitureType.Sofa) ? 100 : 0)
             + (Has(grid, id, FurnitureType.Table) ? 100 : 0);
 
+        public const int CornerBonus = 5; // for having somewhere to meet
+
         /// <summary>0 to 100. 70 means the rent is exactly fair.</summary>
         public static int Score(FloorGrid grid, int id, int rent, bool complete)
         {
-            int score = 70 + (FairRent(grid, id) - rent) / 5 - (complete ? 0 : 40);
+            int score = 70 + (FairRent(grid, id) - rent) / 5 - (complete ? 0 : 40)
+                + (Career.HasCorner(grid) ? CornerBonus : 0);
             return Math.Max(0, Math.Min(100, score));
         }
 

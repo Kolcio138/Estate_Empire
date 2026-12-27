@@ -54,6 +54,30 @@ namespace EstateEmpire.Tests
         }
 
         [Test]
+        public void NeighboursAreFurnishedAndTakeEverythingWhenTheyLeave()
+        {
+            FloorGrid g = Career.Building();
+            RoomMap map = RoomDetector.Detect(g);
+            for (int id = 2; id <= 4; id++)
+            {
+                Assert.That(Apartments.Problems(g, map, id), Is.Empty);
+                Career.MoveOut(g, id);
+            }
+            Assert.That(g.Furniture.All(f => f.Type == FurnitureType.Junk), Is.EqualTo(true));
+        }
+
+        [Test]
+        public void TheCommonCornerRaisesHappinessAndSurvivesSaving()
+        {
+            FloorGrid g = Career.Building();
+            int before = Happiness.Score(g, 2, 1100, true);
+            Career.FurnishCorner(g);
+            FloorGrid loaded = FloorPlanFile.Read(FloorPlanFile.Write(g));
+            Assert.That(Career.HasCorner(loaded), Is.EqualTo(true));
+            Assert.That(Happiness.Score(loaded, 2, 1100, true), Is.EqualTo(before + Happiness.CornerBonus));
+        }
+
+        [Test]
         public void EveryApartmentIsSixBySix()
         {
             FloorGrid g = Career.Building();

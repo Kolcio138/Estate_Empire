@@ -17,11 +17,70 @@ namespace EstateEmpire.Game
             public Spot At;
             public readonly Queue<Spot> Path = new Queue<Spot>();
             public float Wait;
+            public bool Meeting;
         }
 
         private readonly Dictionary<int, Walker> walkers = new Dictionary<int, Walker>();
 
-        public IEnumerable<Vector2> Positions => walkers.Values.Select(w => w.Position);
+        private const float Talk = 10f; // seconds two residents stay at the corner
+        private float untilMeeting = 6f, talked;
+        private int first, second; // who is meeting, 0 if nobody
+
+        /// <summary>True while two residents sit together at the common corner.</summary>
+        public bool Talking(out int a, out int b, out float seconds)
+        {
+            a = first;
+            b = second;
+            seconds = talked;
+            return first != 0 && talked > 0f;
+        }
+
+        private void Meet(FloorGrid grid, float time)
+        {
+            if (first != 0)
+            {
+                if (walkers.TryGetValue(first, out Walker a) && walkers.TryGetValue(second, out Walker b))
+                {
+                    if (a.Path.Count > 0 || b.Path.Count > 0) return; // still on the way
+                    talked += time;
+                    if (talked < Talk) return;
+                }
+                foreach (Walker w in walkers.Values) w.Meeting = false;
+                first = second = 0;
+                talked = 0f;
+                untilMeeting = 12f;
+                return;
+            }
+
+            if ((untilMeeting -= time) > 0f) return;
+            var chairs = grid.Furniture.Where(f => f.Type == FurnitureType.Chair).ToList();
+            var idle = walkers.Where(w => w.Value.Path.Count == 0).Select(w => w.Key)
+                .OrderBy(_ => Random.value).ToList();
+            if (chairs.Count < 2 || idle.Count < 2) return;
+
+            var ways = new List<List<Spot>>();
+            for (int i = 0; i < 2; i++)
+            {
+                Spot here = walkers[idle[i]].At;
+                ways.Add(Walking.Path(grid, idle[i], s => s.Equals(here),
+                    new Spot(chairs[i].X, chairs[i].Y, Side.North)));
+            }
+            if (ways[0] == null || ways[1] == null)
+            {
+                untilMeeting = 2f;
+                return;
+            }
+            first = idle[0];
+            second = idle[1];
+            for (int i = 0; i < 2; i++)
+            {
+                walkers[idle[i]].Meeting = true;
+                foreach (Spot s in ways[i]) walkers[idle[i]].Path.Enqueue(s);
+            }
+        }
+
+        public IEnumerable<KeyValuePair<int, Vector2>> Positions =>
+            walkers.Select(w => new KeyValuePair<int, Vector2>(w.Key, w.Value.Position));
 
         /// <summary>The apartment of the tenant under this point, or 0 if there is none.</summary>
         public int TenantAt(Vector2 point) => walkers
@@ -46,12 +105,13 @@ namespace EstateEmpire.Game
             return (walking ? "Walking to " : "At ") + place;
         }
 
-        public void Update(FloorGrid grid, RoomMap rooms, Tenancy tenancy, float time)
+        public void Update(FloorGrid grid, RoomMap rooms, ICollection<int> home, float time)
         {
-            foreach (int id in walkers.Keys.Where(k => !tenancy.IsOccupied(k)).ToList())
+            foreach (int id in walkers.Keys.Where(k => !home.Contains(k)).ToList())
                 walkers.Remove(id);
+            Meet(grid, time);
 
-            foreach (int id in tenancy.Occupied)
+            foreach (int id in home)
             {
                 if (!walkers.TryGetValue(id, out Walker w))
                 {
@@ -71,7 +131,7 @@ namespace EstateEmpire.Game
                     if ((w.Position - target).sqrMagnitude < 0.0001f) w.At = w.Path.Dequeue();
                     if (w.Path.Count == 0) w.Wait = Rest;
                 }
-                else if ((w.Wait -= time) <= 0f && Goal(grid, id, out Spot goal))
+                else if (!w.Meeting && (w.Wait -= time) <= 0f && Goal(grid, id, out Spot goal))
                 {
                     Spot here = w.At;
                     List<Spot> way = Walking.Path(grid, id, s => s.Equals(here), goal);

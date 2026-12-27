@@ -18,29 +18,62 @@ namespace EstateEmpire.Game
         private static readonly string[] Happy = { "I love it here!", "Home sweet home.", "Best flat I've had." };
         private static readonly string[] Unhappy = { "I'm not staying long...", "This isn't worth it.", "Time to look elsewhere?" };
 
+        private static readonly string[] Neighbourly =
+        {
+            "Lovely day, isn't it?", "Did someone move in next door?", "The pipes are noisy tonight.",
+            "I should call my mum.", "Who left junk in the hall?"
+        };
+        private const int MostBubbles = 2;
+        private static readonly string[][] Conversations =
+        {
+            new[] { "Hi, neighbour!", "Oh, hello!", "Sleeping well here?", "Mostly. You?" },
+            new[] { "Coffee?", "Always.", "I'll bring it next time.", "Deal." },
+            new[] { "Seen the landlord?", "Busy moving furniture.", "Again?", "Again." }
+        };
+        private int talk = -1; // which conversation is running
+
+        /// <summary>Two residents take turns; everyone else stays quiet.</summary>
+        public void Converse(int a, int b, float seconds)
+        {
+            if (talk < 0) talk = Random.Range(0, Conversations.Length);
+            int turn = Mathf.Min((int)(seconds / 2.5f), 3);
+            lines.Clear();
+            lines[turn % 2 == 0 ? a : b] = Conversations[talk][turn];
+        }
+
+        public void EndConversation()
+        {
+            if (talk < 0) return;
+            talk = -1;
+            lines.Clear();
+        }
+
         private readonly Dictionary<int, string> lines = new Dictionary<int, string>();
         private readonly Dictionary<int, float> timers = new Dictionary<int, float>();
 
         public string Line(int id) => lines.TryGetValue(id, out string line) ? line : null;
 
-        public void Update(FloorGrid grid, Tenancy tenancy, ICollection<int> complete, float time)
+        public void Update(FloorGrid grid, Tenancy tenancy, ICollection<int> home,
+            ICollection<int> complete, float time)
         {
-            foreach (int id in timers.Keys.Where(k => !tenancy.IsOccupied(k)).ToList())
+            foreach (int id in timers.Keys.Where(k => !home.Contains(k)).ToList())
             {
                 timers.Remove(id);
                 lines.Remove(id);
             }
 
-            foreach (int id in tenancy.Occupied)
+            foreach (int id in home)
             {
                 if (!timers.TryGetValue(id, out float left)) left = Random.Range(1f, 4f);
                 left -= time;
                 if (left <= 0f)
                 {
                     if (lines.Remove(id)) left = Random.Range(5f, 12f); // quiet for a while
+                    else if (lines.Count >= MostBubbles) left = Random.Range(1f, 3f); // wait for a turn
                     else
                     {
-                        lines[id] = Pick(grid, tenancy, id, complete.Contains(id));
+                        lines[id] = tenancy.IsOccupied(id) ? Pick(grid, tenancy, id, complete.Contains(id))
+                            : Any(Random.value < 0.5f ? Random_ : Neighbourly);
                         left = Showing;
                     }
                 }

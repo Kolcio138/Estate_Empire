@@ -3,7 +3,7 @@ using System.Linq;
 
 namespace EstateEmpire.Core
 {
-    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk }
+    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk, Chair } // Chair: common corner only
 
     /// <summary>One placed item. Size is in whole squares; rotation is 0 to 3 quarter turns.</summary>
     public class Furniture

@@ -23,7 +23,8 @@ namespace EstateEmpire.Game
             public string Text;
         }
 
-        private const int Size = 20;
+        private const int Size = 35;
+        private const int SandboxMoney = 100000; // so whole floors can be designed
         private const float ClickMargin = 0.3f;
         private const float MaxZoom = 5f;
         private const float PanelWidth = 300f;
@@ -64,6 +65,10 @@ namespace EstateEmpire.Game
         private bool menuOpen = true, settingsOpen, started;
         private string savedState; // as last saved or loaded, to spot unsaved progress
         private string confirming;
+
+        // Unowned apartments have neighbours, who are only for show.
+        private IEnumerable<int> Neighbours =>
+            career ? apartmentIds.Where(id => !owned.Contains(id)) : Enumerable.Empty<int>();
         private float confirmUntil;
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
         private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 250);
@@ -123,7 +128,7 @@ namespace EstateEmpire.Game
             beforeEdit = null;
             tenantShown = 0;
             grid = career ? Career.Building() : new FloorGrid(Size, Size);
-            tenancy = career ? new Tenancy(Career.StartMoney) : new Tenancy();
+            tenancy = career ? new Tenancy(Career.StartMoney) : new Tenancy(SandboxMoney);
             owned.Clear();
             if (career) owned.Add(Career.FirstApartment);
             apartment = 1;
@@ -168,9 +173,16 @@ namespace EstateEmpire.Game
                     Show("The unhappy tenant left apartment " + id);
             }
 
-            walkers.Update(grid, rooms, tenancy, gameTime);
+            List<int> home = tenancy.Occupied.Concat(Neighbours).ToList();
+            walkers.Update(grid, rooms, home, gameTime);
             // Real seconds, so bubbles stay readable at 3x speed.
-            chatter.Update(grid, tenancy, complete, paused ? 0f : Time.deltaTime);
+            if (walkers.Talking(out int one, out int other, out float seconds))
+                chatter.Converse(one, other, seconds);
+            else
+            {
+                chatter.EndConversation();
+                chatter.Update(grid, tenancy, home, complete, paused ? 0f : Time.deltaTime);
+            }
 
             // Remember the plan as it was, in case an edit touches an occupied apartment.
             bool clicked = Mouse.current != null && (Mouse.current.leftButton.wasPressedThisFrame
@@ -696,7 +708,7 @@ namespace EstateEmpire.Game
 
                 string text = File.ReadAllText(CurrentPath);
                 FloorGrid loaded;
-                Tenancy money = new Tenancy();
+                Tenancy money = new Tenancy(SandboxMoney);
                 List<int> mine = null;
                 if (career) CareerSave.Read(text, out loaded, out money, out mine);
                 else loaded = FloorPlanFile.Read(text);
@@ -856,6 +868,7 @@ namespace EstateEmpire.Game
                 case FurnitureType.Junk: return new Color(0.36f, 0.30f, 0.22f);
                 case FurnitureType.Bed: return new Color(0.75f, 0.30f, 0.35f);
                 case FurnitureType.Sofa: return new Color(0.35f, 0.30f, 0.65f);
+                case FurnitureType.Chair: return new Color(0.80f, 0.62f, 0.40f);
                 case FurnitureType.Table: return new Color(0.60f, 0.42f, 0.25f);
                 case FurnitureType.Toilet: return new Color(0.92f, 0.94f, 0.96f);
                 case FurnitureType.Shower: return new Color(0.55f, 0.82f, 0.95f);
@@ -969,10 +982,12 @@ namespace EstateEmpire.Game
             if (tenantShown != 0 && walkers.TryGetPosition(tenantShown, out Vector2 chosen))
                 AddCircle(chosen, 0.48f, Preview);
 
-            foreach (Vector2 p in walkers.Positions)
+            foreach (var walker in walkers.Positions)
             {
+                Vector2 p = walker.Value;
                 AddCircle(p, 0.33f, new Color(0.1f, 0.1f, 0.12f));
-                AddCircle(p, 0.26f, new Color(1f, 0.55f, 0.35f));
+                AddCircle(p, 0.26f, career && !owned.Contains(walker.Key)
+                    ? new Color(0.55f, 0.65f, 0.8f) : new Color(1f, 0.55f, 0.35f));
             }
 
             // Highlight what a click here would affect.
@@ -1190,6 +1205,27 @@ namespace EstateEmpire.Game
 
         private static string Mark(bool selected) => selected ? "> " : "";
 
+        private void DrawCornerChoice()
+        {
+            GUILayout.BeginVertical(GUI.skin.box);
+            if (Career.HasCorner(grid))
+                GUILayout.Label("Common corner: tenants +" + Happiness.CornerBonus + " happiness");
+            else if (owned.Count < Career.CornerNeedsApartments)
+                GUILayout.Label("Common corner: own " + Career.CornerNeedsApartments + " apartments to unlock");
+            else
+            {
+                GUI.enabled = tenancy.Money >= Career.CornerPrice;
+                if (GUILayout.Button("Common corner: furnish for " + Career.CornerPrice)
+                    && tenancy.TrySpend(Career.CornerPrice))
+                {
+                    Career.FurnishCorner(grid);
+                    Show("The corridor now has somewhere to meet");
+                }
+                GUI.enabled = true;
+            }
+            GUILayout.EndVertical();
+        }
+
         private void DrawPanel()
         {
             if (titleStyle == null)
@@ -1203,6 +1239,7 @@ namespace EstateEmpire.Game
 
             panelScroll = GUILayout.BeginScrollView(panelScroll);
             int selected = apartment;
+            int bought = 0;
             foreach (int id in apartmentIds)
             {
                 bool occupied = tenancy.IsOccupied(id);
@@ -1220,8 +1257,7 @@ namespace EstateEmpire.Game
                     if (GUILayout.Button("Buy for " + Career.ApartmentPrice)
                         && tenancy.TrySpend(Career.ApartmentPrice))
                     {
-                        owned.Add(id);
-                        Show("You bought apartment " + id);
+                        bought = id; // applied after the list is drawn
                     }
                     GUI.enabled = true;
                     GUILayout.EndVertical();
@@ -1265,10 +1301,18 @@ namespace EstateEmpire.Game
                     foreach (string problem in selectedProblems) GUILayout.Label("• " + problem);
                 GUILayout.EndVertical();
             }
+            if (career) DrawCornerChoice();
             GUILayout.EndScrollView();
             GUILayout.EndArea();
 
             // Changed after drawing, so the list stays the same while it is laid out.
+            if (bought != 0)
+            {
+                owned.Add(bought);
+                Career.MoveOut(grid, bought);
+                UpdateApartments(false);
+                Show("You bought apartment " + bought + " and the neighbour moved out");
+            }
             if (selected != apartment && stroke == null && zoneStroke == null)
             {
                 apartment = selected;
@@ -1379,7 +1423,7 @@ namespace EstateEmpire.Game
                 GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26), message);
 
             if (tool == Tool.View)
-                foreach (int id in tenancy.Occupied) DrawBubble(id);
+                foreach (int id in tenancy.Occupied.Concat(Neighbours)) DrawBubble(id);
             if (tool == Tool.View && tenancy.IsOccupied(tenantShown)) DrawTenantCard();
             DrawPanel();
 

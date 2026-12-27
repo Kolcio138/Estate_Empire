@@ -14,7 +14,7 @@ namespace EstateEmpire.Core
         /// <summary>Four 6 x 6 m apartments around a corridor. Apartment 1 is full of junk.</summary>
         public static FloorGrid Building()
         {
-            var g = new FloorGrid(20, 20);
+            var g = new FloorGrid(35, 35);
 
             void Across(int x0, int x1, int y) { for (int x = x0; x < x1; x++) g.SetHorizontalWall(x, y, true); }
             void Up(int x, int y0, int y1) { for (int y = y0; y < y1; y++) g.SetVerticalWall(x, y, true); }
@@ -62,7 +62,46 @@ namespace EstateEmpire.Core
             foreach (var (x, y) in new[] { (3, 4), (3, 5), (3, 8), (3, 9), (7, 4), (8, 8), (7, 9) })
                 g.AddFurniture(new Furniture(FurnitureType.Junk, x, y, (x + y) % 4));
 
+            foreach (int id in new[] { 2, 3, 4 }) Furnish(g, id);
             return g;
+        }
+
+        // A neighbour's belongings. Apartments on the left mirror those on the right.
+        private static void Furnish(FloorGrid g, int id)
+        {
+            bool left = id % 2 == 1;
+            int y = id <= 2 ? 4 : 10;
+
+            void Put(FurnitureType type, int x, int dy) =>
+                g.AddFurniture(new Furniture(type, left ? 20 - x - (type == FurnitureType.Sofa ? 2 : 1) : x, y + dy, 0));
+
+            Put(FurnitureType.Toilet, 16, 0);
+            Put(FurnitureType.Shower, 16, 2);
+            Put(FurnitureType.Bed, 16, 3);
+            Put(FurnitureType.Stove, 11, 0);
+            Put(FurnitureType.Fridge, 12, 0);
+            Put(FurnitureType.Table, 12, 4);
+            Put(FurnitureType.Sofa, 11, 5);
+        }
+
+        // The common corner: a table and two chairs in the corridor, between the front doors.
+        public const int CornerPrice = 400;
+        public const int CornerNeedsApartments = 2; // stands in for the other owners agreeing
+
+        public static bool HasCorner(FloorGrid g) => g.Furniture.Any(f => f.Type == FurnitureType.Chair);
+
+        public static void FurnishCorner(FloorGrid g)
+        {
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 9, 8, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Table, 9, 9, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 9, 10, 0));
+        }
+
+        /// <summary>The neighbour takes everything when the apartment is sold.</summary>
+        public static void MoveOut(FloorGrid g, int id)
+        {
+            foreach (Furniture f in g.Furniture.Where(f => g.GetUnit(f.X, f.Y, Side.North) == id).ToList())
+                g.RemoveFurniture(f);
         }
 
         /// <summary>True if the edit changed nothing outside the owned apartments.</summary>

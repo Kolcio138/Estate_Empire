@@ -1,0 +1,7 @@
+{
+    "name": "EstateEmpire.Core",
+    "rootNamespace": "EstateEmpire.Core",
+    "references": [],
+    "autoReferenced": true,
+    "noEngineReferences": true
+}

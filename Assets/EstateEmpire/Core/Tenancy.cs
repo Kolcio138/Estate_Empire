@@ -38,7 +38,16 @@ namespace EstateEmpire.Core
         public int Mood(int id) => moods.TryGetValue(id, out int mood) ? mood : 0;
 
         public int Day { get; private set; } = 1;
-        public int Money { get; private set; }
+        public const int StartMoney = 3000;
+        public int Money { get; private set; } = StartMoney;
+
+        /// <summary>Pays if there is enough. A negative amount is a refund.</summary>
+        public bool TrySpend(int amount)
+        {
+            if (amount > 0 && amount > Money) return false;
+            Money -= amount;
+            return true;
+        }
 
         public IEnumerable<int> Occupied => daysRented.Keys;
         public bool IsOccupied(int id) => daysRented.ContainsKey(id);

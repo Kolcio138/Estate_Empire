@@ -29,9 +29,9 @@ namespace EstateEmpire.Tests
             var t = new Tenancy();
             Assert.That(Next(t), Is.EqualTo(One));
             for (int i = 0; i < 6; i++) Next(t);
-            Assert.That(t.Money, Is.EqualTo(0));
+            Assert.That(t.Money, Is.EqualTo(Tenancy.StartMoney));
             Next(t);
-            Assert.That(t.Money, Is.EqualTo(800));
+            Assert.That(t.Money, Is.EqualTo(Tenancy.StartMoney + 800));
         }
 
         [Test]

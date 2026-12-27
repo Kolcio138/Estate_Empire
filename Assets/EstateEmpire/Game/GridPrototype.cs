@@ -390,6 +390,20 @@ namespace EstateEmpire.Game
                 Show("Occupied: end the lease before changing the layout");
                 return;
             }
+            if (beforeEdit != null)
+            {
+                int cost = Costs.OfChange(FloorPlanFile.Read(beforeEdit), grid);
+                if (!tenancy.TrySpend(cost))
+                {
+                    grid = FloorPlanFile.Read(beforeEdit);
+                    Detect();
+                    UpdateApartments(false);
+                    Show("Not enough money: that costs " + cost);
+                    return;
+                }
+                if (cost > 0) Show("Spent " + cost);
+                else if (cost < 0) Show("Refunded " + -cost);
+            }
             FindLabelPoints();
             UpdateApartments(true);
         }
@@ -1003,7 +1017,8 @@ namespace EstateEmpire.Game
             if (tool == Tool.Furniture)
             {
                 for (int i = 0; i < 7; i++)
-                    if (GUILayout.Button(Mark((FurnitureType)i == furnitureType) + (FurnitureType)i))
+                    if (GUILayout.Button(Mark((FurnitureType)i == furnitureType) + (FurnitureType)i
+                        + " " + Costs.Of((FurnitureType)i)))
                         furnitureType = (FurnitureType)i;
                 if (GUILayout.Button("Rotate (R)")) rotation = (rotation + 1) % 4;
             }
@@ -1020,6 +1035,9 @@ namespace EstateEmpire.Game
                 }
             else if (tool == Tool.Apartment)
                 GUILayout.Label("Apartment " + apartment + ": click rooms to add or remove.  N: new, Tab: next, Delete: remove");
+            else if (tool == Tool.Wall || tool == Tool.Door || tool == Tool.Window)
+                GUILayout.Label("Wall " + Costs.Wall + ", diagonal " + Costs.DiagonalWall + ", door "
+                    + Costs.Door + ", window " + Costs.Window + ".  Right click removes (half back).  C: restart");
             else GUILayout.Label("Left click: place.  Right click: remove.  F5: save, F9: load, C: clear all");
             GUILayout.EndHorizontal();
             GUILayout.EndArea();

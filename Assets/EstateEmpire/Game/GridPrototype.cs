@@ -28,7 +28,6 @@ namespace EstateEmpire.Game
         private const float ClickMargin = 0.3f;
         private const float MaxZoom = 5f;
         private const float PanelWidth = 300f;
-        private const float SecondsPerDay = 5f; // test speed, not the final day length
 
         private static readonly Color Background = new Color(0.12f, 0.13f, 0.15f);
         private static readonly Color Floor = new Color(0.22f, 0.24f, 0.27f);
@@ -57,7 +56,9 @@ namespace EstateEmpire.Game
         private float zoom = 1f;
         private Tool tool = Tool.View;
         private Tool lastBuildTool = Tool.Wall;
-        private bool fast;
+        private static readonly int[] Speeds = { 1, 3, 7, 15 };
+        private int speed; // index into Speeds
+        private GUIContent[] speedButtons;
         private TenantChatter chatter = new TenantChatter();
         private bool career = true;
         private readonly HashSet<int> owned = new HashSet<int>();
@@ -71,7 +72,7 @@ namespace EstateEmpire.Game
             career ? apartmentIds.Where(id => !owned.Contains(id)) : Enumerable.Empty<int>();
         private float confirmUntil;
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
-        private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 250);
+        private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 275);
         private const float TopBar = 40f;
         private const float BottomBar = 76f;
         private Zone zoneType = Zone.Kitchen;
@@ -87,7 +88,9 @@ namespace EstateEmpire.Game
         private Tenancy tenancy = new Tenancy();
         private TenantWalkers walkers = new TenantWalkers();
         private string beforeEdit;
-        private float dayTimer;
+        private float dayTimer; // seconds since midnight
+        private static readonly Color Night = new Color(0.4f, 0.45f, 0.7f); // multiplies every colour
+        private Color light = Color.white;
         private bool paused;
         private Vector2 focus = new Vector2(Size / 2f, Size / 2f);
         private Vector2 panelScroll;
@@ -138,6 +141,7 @@ namespace EstateEmpire.Game
             apartment = career ? Career.FirstApartment : 1;
             saleTab = false;
             panelScroll = Vector2.zero;
+            dayTimer = GameClock.SecondsAt(GameClock.StartHour);
             tool = Tool.View;
             lastBuildTool = career ? Tool.Furniture : Tool.Wall;
             complete.Clear();
@@ -168,11 +172,11 @@ namespace EstateEmpire.Game
                 return;
             }
 
-            float gameTime = paused ? 0f : Time.deltaTime * (fast ? 3f : 1f);
+            float gameTime = paused ? 0f : Time.deltaTime * Speeds[speed];
             dayTimer += gameTime;
-            if (dayTimer >= SecondsPerDay && stroke == null && zoneStroke == null)
+            if (dayTimer >= GameClock.SecondsPerDay && stroke == null && zoneStroke == null)
             {
-                dayTimer = 0f;
+                dayTimer -= GameClock.SecondsPerDay; // midnight
                 List<int> movedIn = tenancy.NextDay(complete.Where(id => !career || owned.Contains(id)), ScoreOf, out List<int> left);
                 foreach (int id in movedIn)
                     Show("A tenant moved into apartment " + id);
@@ -181,7 +185,10 @@ namespace EstateEmpire.Game
             }
 
             List<int> home = tenancy.Occupied.Concat(Neighbours).ToList();
-            walkers.Update(grid, rooms, home, gameTime);
+            float hour = GameClock.Hour(dayTimer);
+            walkers.Update(grid, rooms, home, id => RoutineOf(id).IsAway(hour), gameTime);
+            // Only people who are in the building can talk.
+            home.RemoveAll(id => !walkers.TryGetPosition(id, out _));
             // Real seconds, so bubbles stay readable at 3x speed.
             if (walkers.Talking(out int one, out int other, out float seconds))
                 chatter.Converse(one, other, seconds);
@@ -739,7 +746,7 @@ namespace EstateEmpire.Game
                 beforeEdit = null;
                 held = null;
                 tenantShown = 0;
-                dayTimer = 0f;
+                dayTimer = GameClock.SecondsAt(GameClock.StartHour);
                 apartment = owned.Count > 0 ? owned.Min() : 1;
                 saleTab = false;
                 complete.Clear();
@@ -936,6 +943,11 @@ namespace EstateEmpire.Game
             vertices.Clear();
             colors.Clear();
             indices.Clear();
+            // Building stays fully lit, so colours are easy to tell apart.
+            light = tool == Tool.View
+                ? Color.Lerp(Night, Color.white, GameClock.Daylight(GameClock.Hour(dayTimer)))
+                : Color.white;
+            view.backgroundColor = Background * light;
 
             for (int x = 0; x < Size; x++)
                 for (int y = 0; y < Size; y++)
@@ -1107,8 +1119,12 @@ namespace EstateEmpire.Game
         {
             indices.Add(vertices.Count);
             vertices.Add(new Vector3(p.x, 0f, p.y));
-            colors.Add(color);
+            colors.Add(color * light);
         }
+
+        // Neighbours count as having moved in on day 0.
+        private Routine RoutineOf(int id) =>
+            Routine.For(id, tenancy.IsOccupied(id) ? tenancy.Day - tenancy.DaysLived(id) : 0);
 
         private int ScoreOf(int id) =>
             Happiness.Score(grid, id, tenancy.Rent(id), complete.Contains(id));
@@ -1120,9 +1136,14 @@ namespace EstateEmpire.Game
             GUILayout.BeginArea(new Rect(10, 8, area.width - 20, TopBar - 10));
             GUILayout.BeginHorizontal();
             GUILayout.Label("Money: " + tenancy.Money, GUILayout.Width(120));
-            GUILayout.Label("Day " + tenancy.Day, GUILayout.Width(70));
+            GUILayout.Label("Day " + tenancy.Day + "  "
+                + ((int)GameClock.Hour(dayTimer)).ToString("00") + ":00", GUILayout.Width(110));
             if (GUILayout.Button(paused ? "Resume" : "Pause", GUILayout.Width(70))) paused = !paused;
-            if (GUILayout.Button(fast ? "Speed 3x" : "Speed 1x", GUILayout.Width(80))) fast = !fast;
+            if (speedButtons == null)
+                speedButtons = Speeds.Select((times, i) => new GUIContent(new string('>', i + 1),
+                    times + "x  ·  1 day = " + Mathf.RoundToInt(GameClock.SecondsPerDay / times) + " s"))
+                    .ToArray();
+            speed = GUILayout.Toolbar(speed, speedButtons, GUILayout.Width(190));
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Save (F5)", GUILayout.Width(90))
                 && stroke == null && zoneStroke == null) Save();
@@ -1156,6 +1177,7 @@ namespace EstateEmpire.Game
             GUILayout.BeginArea(new Rect(CardArea.x + 10, CardArea.y + 8, CardArea.width - 20, CardArea.height - 16));
             GUILayout.Label("Tenant of apartment " + id);
             GUILayout.Label("Now: " + walkers.Activity(grid, id));
+            GUILayout.Label(RoutineOf(id).ToString());
             GUILayout.Label("Happiness: " + tenancy.Mood(id) + " / 100");
             GUILayout.Label("Rent: " + tenancy.Rent(id) + " / month");
             GUILayout.Label("Lived here: " + tenancy.DaysLived(id) + " days");
@@ -1351,6 +1373,12 @@ namespace EstateEmpire.Game
             GUILayout.EndHorizontal();
 
             if (occupied)
+            {
+                GUILayout.Label(RoutineOf(id).ToString());
+                GUILayout.Label(walkers.TryGetPosition(id, out _) ? "In the building" : "Away");
+            }
+
+            if (occupied)
                 GUILayout.Label("Happiness " + tenancy.Mood(id)
                     + (tenancy.Mood(id) < Tenancy.UnhappyBelow ? "  (may leave!)" : ""));
             else if (complete.Contains(id))
@@ -1496,6 +1524,20 @@ namespace EstateEmpire.Game
         }
 
         private void OnGUI()
+        {
+            DrawScreen();
+            DrawTooltip(); // last, so it lies on top of everything
+        }
+
+        // The text of whatever the mouse is resting on, next to the cursor.
+        private void DrawTooltip()
+        {
+            if (string.IsNullOrEmpty(GUI.tooltip)) return;
+            Vector2 mouse = Event.current.mousePosition;
+            GUI.Box(new Rect(mouse.x - 20, mouse.y + 20, 150, 24), GUI.tooltip);
+        }
+
+        private void DrawScreen()
         {
             if (labelStyle == null)
                 labelStyle = new GUIStyle(GUI.skin.label)

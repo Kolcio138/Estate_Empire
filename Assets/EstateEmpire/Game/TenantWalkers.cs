@@ -18,6 +18,7 @@ namespace EstateEmpire.Game
             public readonly Queue<Spot> Path = new Queue<Spot>();
             public float Wait;
             public bool Meeting;
+            public bool Leaving; // on the way out of the building
         }
 
         private readonly Dictionary<int, Walker> walkers = new Dictionary<int, Walker>();
@@ -39,7 +40,9 @@ namespace EstateEmpire.Game
         {
             if (first != 0)
             {
-                if (walkers.TryGetValue(first, out Walker a) && walkers.TryGetValue(second, out Walker b))
+                // Anyone who has to leave ends the meeting.
+                if (walkers.TryGetValue(first, out Walker a) && walkers.TryGetValue(second, out Walker b)
+                    && !a.Leaving && !b.Leaving)
                 {
                     if (a.Path.Count > 0 || b.Path.Count > 0) return; // still on the way
                     talked += time;
@@ -54,7 +57,7 @@ namespace EstateEmpire.Game
 
             if ((untilMeeting -= time) > 0f) return;
             var chairs = grid.Furniture.Where(f => f.Type == FurnitureType.Chair).ToList();
-            var idle = walkers.Where(w => w.Value.Path.Count == 0).Select(w => w.Key)
+            var idle = walkers.Where(w => w.Value.Path.Count == 0 && !w.Value.Leaving).Select(w => w.Key)
                 .OrderBy(_ => Random.value).ToList();
             if (chairs.Count < 2 || idle.Count < 2) return;
 
@@ -105,7 +108,9 @@ namespace EstateEmpire.Game
             return (walking ? "Walking to " : "At ") + place;
         }
 
-        public void Update(FloorGrid grid, RoomMap rooms, ICollection<int> home, float time)
+        /// <summary>away says whose routine has them out of the building right now.</summary>
+        public void Update(FloorGrid grid, RoomMap rooms, ICollection<int> home,
+            System.Func<int, bool> away, float time)
         {
             foreach (int id in walkers.Keys.Where(k => !home.Contains(k)).ToList())
                 walkers.Remove(id);
@@ -113,8 +118,10 @@ namespace EstateEmpire.Game
 
             foreach (int id in home)
             {
+                bool isOut = away(id);
                 if (!walkers.TryGetValue(id, out Walker w))
                 {
+                    if (isOut) continue;
                     if (!Goal(grid, id, out Spot first)) continue;
                     // A new tenant arrives from outside, if there is a way in.
                     List<Spot> way = Walking.Path(grid, id,
@@ -124,11 +131,28 @@ namespace EstateEmpire.Game
                     if (way != null) foreach (Spot s in way) w.Path.Enqueue(s);
                 }
 
+                if (isOut && !w.Leaving) Leave(grid, rooms, id, w);
+                else if (!isOut) w.Leaving = false;
+
+                // Gone once outside, or at once if there is no way out.
+                if (w.Leaving && w.Path.Count == 0)
+                {
+                    walkers.Remove(id);
+                    continue;
+                }
+
                 if (w.Path.Count > 0)
                 {
-                    Vector2 target = Point(grid, w.Path.Peek());
-                    w.Position = Vector2.MoveTowards(w.Position, target, Speed * time);
-                    if ((w.Position - target).sqrMagnitude < 0.0001f) w.At = w.Path.Dequeue();
+                    // At high game speeds one frame covers several steps of the path.
+                    float reach = Speed * time;
+                    while (reach > 0f && w.Path.Count > 0)
+                    {
+                        Vector2 target = Point(grid, w.Path.Peek());
+                        float distance = Vector2.Distance(w.Position, target);
+                        w.Position = Vector2.MoveTowards(w.Position, target, reach);
+                        reach -= distance;
+                        if (reach >= 0f) w.At = w.Path.Dequeue();
+                    }
                     if (w.Path.Count == 0) w.Wait = Rest;
                 }
                 else if (!w.Meeting && (w.Wait -= time) <= 0f && Goal(grid, id, out Spot goal))
@@ -139,6 +163,17 @@ namespace EstateEmpire.Game
                     else w.Wait = Rest;
                 }
             }
+        }
+
+        // The arrival route, walked backwards: through the nearest front door to outside.
+        private static void Leave(FloorGrid grid, RoomMap rooms, int id, Walker w)
+        {
+            w.Leaving = true;
+            w.Path.Clear();
+            List<Spot> way = Walking.Path(grid, id, s => rooms.RoomIndexAt(s.X, s.Y, s.Side) < 0, w.At);
+            if (way == null) return;
+            way.Reverse();
+            foreach (Spot s in way) w.Path.Enqueue(s);
         }
 
         // A random piece of the tenant's furniture, or any of their floor if there is none.

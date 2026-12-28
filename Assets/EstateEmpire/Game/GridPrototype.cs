@@ -88,10 +88,11 @@ namespace EstateEmpire.Game
             career ? apartmentIds.Where(id => !owned.Contains(id)) : Enumerable.Empty<int>();
         private float confirmUntil;
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
-        private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 320);
+        private static readonly Rect CardArea = new Rect(10, TopBar + 40, 270, 430);
         private readonly HashSet<string> collapsed = new HashSet<string>(); // closed sections
         private int activeGroup; // the group being filled by clicking, 0 for none
         private int pendingMove; // apartment waiting for "are you sure?"
+        private int applicantsFor; // apartment whose applicant box is open, 0 for none
         // Dragging a rectangle over rooms to make a new unit.
         private bool unitDragging;
         private Vector2 unitFrom, unitTo;
@@ -159,7 +160,7 @@ namespace EstateEmpire.Game
             zoneStroke = null;
             beforeEdit = null;
             tenantShown = 0;
-            activeGroup = pendingMove = 0;
+            activeGroup = pendingMove = applicantsFor = 0;
             unitDragging = false;
             grid = career ? Career.Building() : new FloorGrid(Size, Size);
             tenancy = career ? new Tenancy(Career.StartMoney) : new Tenancy(SandboxMoney);
@@ -193,22 +194,34 @@ namespace EstateEmpire.Game
                 return; // the game is paused behind the menu
             }
             if (UpdateConsole(escape)) escape = false;
+            // The applicant box closes by itself once it no longer applies.
+            if (applicantsFor != 0 && (escape || tool != Tool.View || applicantsFor != apartment
+                || activeGroup != 0 || tenancy.IsOccupied(applicantsFor)))
+            {
+                applicantsFor = 0;
+                escape = false;
+            }
             if (escape && stroke == null && zoneStroke == null)
             {
                 OpenMenu();
                 return;
             }
 
-            float gameTime = paused ? 0f : Time.deltaTime * Speeds[speed];
+            float gameTime = paused || applicantsFor != 0 ? 0f : Time.deltaTime * Speeds[speed];
             dayTimer += gameTime;
             if (dayTimer >= GameClock.SecondsPerDay && stroke == null && zoneStroke == null)
             {
                 dayTimer -= GameClock.SecondsPerDay; // midnight
-                List<int> movedIn = tenancy.NextDay(complete.Where(id => !career || owned.Contains(id)), ScoreOf, out List<int> left);
-                foreach (int id in movedIn)
-                    Show("A tenant moved into apartment " + id);
+                if ((tenancy.Day % Calendar.DaysPerMonth) == 0 // tomorrow starts a month
+                    && apartmentIds.Any(id => (!career || owned.Contains(id))
+                        && !tenancy.IsOccupied(id) && complete.Contains(id)))
+                    Show("New month: new applicants for your vacant apartments");
+                var names = tenancy.Occupied.ToDictionary(id => id, id => tenancy.Tenant(id).Name);
+                tenancy.NextDay(ScoreOf, out List<int> left, out List<int> finished);
                 foreach (int id in left)
-                    Show("The unhappy tenant left apartment " + id);
+                    Show(names[id] + " was unhappy and left apartment " + id);
+                foreach (int id in finished)
+                    Show(names[id] + "'s stay in apartment " + id + " is over");
 
                 tenancy.UpdateRepairs(grid, apartmentIds.Where(id => !career || owned.Contains(id)),
                     out var broke, out var repaired);
@@ -317,8 +330,14 @@ namespace EstateEmpire.Game
                 return;
             }
 
-            // Nothing on the map reacts while the question is open.
-            if (pendingMove != 0)
+            if (DateArea.Contains(new Vector2(at.x, Screen.height - at.y)))
+            {
+                Redraw(false, 0f, 0f);
+                return;
+            }
+
+            // Nothing on the map reacts while a box is open over it.
+            if (pendingMove != 0 || applicantsFor != 0)
             {
                 Redraw(false, 0f, 0f);
                 return;
@@ -337,6 +356,12 @@ namespace EstateEmpire.Game
             else if (tool == Tool.Furniture) HandleFurniture(mouse, px, py);
             else HandleOpening(mouse, px, py, inside);
             Redraw(inside, px, py);
+        }
+
+        // For panel buttons whose result only shows outside build mode.
+        private void LeaveBuildMode()
+        {
+            if (tool != Tool.View) ToggleBuild();
         }
 
         private void ToggleBuild()
@@ -855,7 +880,7 @@ namespace EstateEmpire.Game
                 beforeEdit = null;
                 held = null;
                 tenantShown = 0;
-                activeGroup = pendingMove = 0;
+                activeGroup = pendingMove = applicantsFor = 0;
                 unitDragging = false;
                 dayTimer = GameClock.SecondsAt(GameClock.StartHour);
                 apartment = owned.Count > 0 ? owned.Min() : 1;
@@ -1253,11 +1278,15 @@ namespace EstateEmpire.Game
         }
 
         // Neighbours count as having moved in on day 0.
+        // Neighbours have no name, so their routine only depends on the apartment.
         private Routine RoutineOf(int id) =>
-            Routine.For(id, tenancy.IsOccupied(id) ? tenancy.Day - tenancy.DaysLived(id) : 0);
+            tenancy.IsOccupied(id)
+                ? Routine.Of(tenancy.Tenant(id).Lifestyle, id, tenancy.Day - tenancy.DaysLived(id))
+                : Routine.For(id, 0);
 
+        // How the tenant of an occupied apartment should feel today.
         private int ScoreOf(int id) =>
-            Mathf.Max(0, Happiness.Score(grid, id, tenancy.Rent(id), complete.Contains(id))
+            Mathf.Max(0, Happiness.Score(grid, id, tenancy.Tenant(id), complete.Contains(id))
                 - tenancy.RepairPenalty(id));
 
         private void DrawTopBar()
@@ -1267,8 +1296,6 @@ namespace EstateEmpire.Game
             GUILayout.BeginArea(new Rect(10, 8, area.width - 20, TopBar - 10));
             GUILayout.BeginHorizontal();
             GUILayout.Label("Money: " + tenancy.Money, GUILayout.Width(120));
-            GUILayout.Label("Day " + tenancy.Day + "  "
-                + ((int)GameClock.Hour(dayTimer)).ToString("00") + ":00", GUILayout.Width(110));
             if (GUILayout.Button(paused ? "Resume" : "Pause", GUILayout.Width(70))) paused = !paused;
             if (speedButtons == null)
                 speedButtons = Speeds.Select((times, i) => new GUIContent(new string('>', i + 1),
@@ -1285,6 +1312,18 @@ namespace EstateEmpire.Game
                 ToggleBuild();
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
+        }
+
+        // The date and hour, in the top right corner of the map.
+        private static Rect DateArea => new Rect(Screen.width - PanelWidth - 150, TopBar + 36, 140, 46);
+
+        private void DrawDate()
+        {
+            GUI.Box(DateArea, GUIContent.none);
+            GUI.Label(new Rect(DateArea.x, DateArea.y + 3, DateArea.width, 20),
+                Calendar.Date(tenancy.Day), labelStyle);
+            GUI.Label(new Rect(DateArea.x, DateArea.y + 22, DateArea.width, 20),
+                ((int)GameClock.Hour(dayTimer)).ToString("00") + ":00", labelStyle);
         }
 
         private void DrawMoneyGain()
@@ -1338,9 +1377,13 @@ namespace EstateEmpire.Game
         private void DrawTenantCard()
         {
             int id = tenantShown;
+            Person person = tenancy.Tenant(id);
             GUI.Box(CardArea, GUIContent.none);
             GUILayout.BeginArea(new Rect(CardArea.x + 10, CardArea.y + 8, CardArea.width - 20, CardArea.height - 16));
-            GUILayout.Label("Tenant of apartment " + id);
+            GUILayout.Label(person.Name + ", " + person.Job);
+            GUILayout.Label("\"" + person.Quote + "\"");
+            GUILayout.Label("Apartment " + id + "  ·  stays: " + person.Stay);
+            GUILayout.Label("Asked for: " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : ""));
             GUILayout.Label(RoutineOf(id).ToString());
             GUILayout.Label("Now: " + walkers.Activity(grid, id));
             GUILayout.Label("Happiness: " + tenancy.Mood(id) + " / 100");
@@ -1348,7 +1391,7 @@ namespace EstateEmpire.Game
             GUILayout.Label("Lived here: " + tenancy.DaysLived(id) + " days");
             GUILayout.Label("Rent paid: " + tenancy.TotalPaid(id));
             if (tenancy.BrokenIn(id).Count > 0) GUILayout.Label("• Something is broken");
-            foreach (string hint in Happiness.Hints(grid, id, tenancy.Rent(id), complete.Contains(id)))
+            foreach (string hint in Happiness.Hints(grid, id, person, complete.Contains(id)))
                 GUILayout.Label("• " + hint);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Close")) tenantShown = 0;
@@ -1638,10 +1681,8 @@ namespace EstateEmpire.Game
         private string Status(int id) =>
             tenancy.IsOccupied(id) ? "Occupied"
             : !complete.Contains(id) ? "Incomplete"
-            : !tenancy.IsListed(id) ? "Not for rent"
-            : ScoreOf(id) >= Tenancy.MoveInScore ? "Vacant"
             : tenancy.BrokenIn(id).Count > 0 ? "Needs repair"
-            : "Too expensive";
+            : "Vacant";
 
         /// <summary>Returns the apartment if the player bought it, otherwise 0.</summary>
         private int DrawSaleDetails(int id)
@@ -1679,35 +1720,20 @@ namespace EstateEmpire.Game
             const int mostProblems = 3;
             bool occupied = tenancy.IsOccupied(id);
 
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Rent " + tenancy.Rent(id));
-            GUI.enabled = !occupied;
-            if (GUILayout.Button("-", GUILayout.Width(30)))
-                tenancy.SetRent(id, tenancy.Rent(id) - Tenancy.RentStep);
-            if (GUILayout.Button("+", GUILayout.Width(30)))
-                tenancy.SetRent(id, tenancy.Rent(id) + Tenancy.RentStep);
-            GUI.enabled = true;
-            GUILayout.EndHorizontal();
-
             if (occupied)
             {
+                GUILayout.Label(tenancy.Tenant(id).Name + " pays " + tenancy.Rent(id) + " a month");
                 GUILayout.Label(walkers.TryGetPosition(id, out _) ? "In the building" : "Away");
-                if (GUILayout.Button("View tenant")) afterPanel = () => { StopGrouping(); tenantShown = id; };
+                if (GUILayout.Button("View tenant")) afterPanel = () => { LeaveBuildMode(); StopGrouping(); tenantShown = id; };
             }
 
             if (occupied)
                 GUILayout.Label("Happiness " + tenancy.Mood(id)
                     + (tenancy.Mood(id) < Tenancy.UnhappyBelow ? "  (may leave!)" : ""));
-            else if (complete.Contains(id))
-                GUILayout.Label("Expected happiness " + ScoreOf(id));
-
-            if (occupied || complete.Contains(id))
-            {
-                GUILayout.Label("Fair rent about " + Happiness.FairRent(grid, id));
-                if (tenancy.BrokenIn(id).Count > 0) GUILayout.Label("• Something is broken");
-                foreach (string hint in Happiness.Hints(grid, id, tenancy.Rent(id), complete.Contains(id)))
+            if (tenancy.BrokenIn(id).Count > 0) GUILayout.Label("• Something is broken");
+            if (occupied)
+                foreach (string hint in Happiness.Hints(grid, id, tenancy.Tenant(id), complete.Contains(id)))
                     GUILayout.Label("• " + hint);
-            }
 
             // An incomplete home lists what is missing, a few lines at a time.
             foreach (string problem in selectedProblems.Take(mostProblems)) GUILayout.Label("• " + problem);
@@ -1718,12 +1744,53 @@ namespace EstateEmpire.Game
 
             if (occupied)
             {
-                if (GUILayout.Button("End lease")) tenancy.EndLease(id);
+                if (GUILayout.Button("End lease")) afterPanel = () => tenancy.EndLease(id);
             }
-            else if (GUILayout.Button(tenancy.IsListed(id) ? "Stop renting out" : "Rent out"))
-                tenancy.SetListed(id, !tenancy.IsListed(id));
+            else if (GUILayout.Button("Rent out"))
+                afterPanel = () => { LeaveBuildMode(); StopGrouping(); tenantShown = 0; applicantsFor = id; };
 
             DrawGroup(id);
+        }
+
+        // The month's applicants. The game waits while this is open.
+        private void DrawApplicants()
+        {
+            int id = applicantsFor;
+            if (id == 0 || tenancy.IsOccupied(id)) return;
+
+            const float width = 420f, height = 500f;
+            var area = new Rect(Mathf.Max(0f, (Screen.width - PanelWidth - width) / 2f),
+                Mathf.Max(TopBar, (Screen.height - height) / 2f), width, height);
+            GUI.Box(area, GUIContent.none);
+            GUI.Box(area, GUIContent.none); // twice, so the map does not show through
+            GUILayout.BeginArea(new Rect(area.x + 10, area.y + 8, area.width - 20, area.height - 16));
+            GUILayout.Label("Applicants for apartment " + id + "  ·  new ones each month", titleStyle);
+
+            Person accepted = null;
+            foreach (Person person in tenancy.Applicants(grid, id))
+            {
+                GUILayout.BeginVertical(GUI.skin.box);
+                GUILayout.Label(person.Name + ", " + person.Job + "  ·  " + person.Lifestyle);
+                GUILayout.Label("\"" + person.Quote + "\"");
+                GUILayout.Label("Offers " + Tenancy.Offer(grid, id, person) + " a month  ·  stays: " + person.Stay);
+                GUILayout.Label("Wants " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : ""));
+                string why = tenancy.WhyNotAccept(grid, id, person, complete.Contains(id));
+                GUI.enabled = why == null;
+                if (GUILayout.Button(why ?? "Accept " + person.Name)) accepted = person;
+                GUI.enabled = true;
+                GUILayout.EndVertical();
+            }
+
+            GUILayout.FlexibleSpace();
+            bool close = GUILayout.Button("Close (Esc)");
+            GUILayout.EndArea();
+
+            if (accepted != null && tenancy.Accept(grid, id, accepted, complete.Contains(id)))
+            {
+                Show(accepted.Name + " moved into apartment " + id);
+                close = true;
+            }
+            if (close) applicantsFor = 0;
         }
 
         private void DrawLabel(Vector2 point, string text)
@@ -1883,6 +1950,7 @@ namespace EstateEmpire.Game
                 DrawTopBar();
                 DrawMoneyGain();
             }
+            DrawDate();
             if (career && Time.unscaledTime >= messageUntil
                 && grid.Furniture.Any(f => f.Type == FurnitureType.Junk))
                 GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26),
@@ -1896,6 +1964,7 @@ namespace EstateEmpire.Game
             if (tool == Tool.View && tenancy.IsOccupied(tenantShown)) DrawTenantCard();
             DrawPanel();
             DrawMoveQuestion();
+            DrawApplicants();
 
             // Furniture names are shown while furnishing; room labels would cover them.
             if (tool == Tool.Furniture)

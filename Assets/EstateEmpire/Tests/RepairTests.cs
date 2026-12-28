@@ -12,6 +12,7 @@ namespace EstateEmpire.Tests
         private static Tenancy Broken(FloorGrid g, out FurnitureType type, bool automatic = false)
         {
             var t = new Tenancy();
+            t.Accept(g, 1, t.Applicants(g, 1)[0], true); // easy going, never fussy
             if (automatic)
             {
                 t.NewGroup(1);
@@ -19,7 +20,7 @@ namespace EstateEmpire.Tests
             }
             for (int day = 0; day < 500; day++)
             {
-                t.NextDay(One, _ => 80, out _);
+                t.NextDay(_ => 80, out _, out _);
                 t.UpdateRepairs(g, One, out var broke, out _);
                 if (broke.Count == 0) continue;
                 Assert.That(t.DaysLived(1) > Tenancy.DaysBeforeBreakdowns, Is.EqualTo(true));
@@ -35,7 +36,7 @@ namespace EstateEmpire.Tests
             FloorGrid g = Career.Building();
             Tenancy t = Broken(g, out FurnitureType type);
             Assert.That(t.RepairPenalty(1), Is.EqualTo(Tenancy.BrokenPenalty));
-            t.NextDay(One, _ => 80, out _);
+            t.NextDay(_ => 80, out _, out _);
             t.UpdateRepairs(g, One, out _, out _);
             Assert.That(t.RepairPenalty(1), Is.EqualTo(Tenancy.BrokenPenalty + Tenancy.PenaltyPerDay));
 
@@ -53,7 +54,7 @@ namespace EstateEmpire.Tests
             Tenancy t = Broken(g, out _);
             for (int day = 0; day < 20 && t.IsOccupied(1); day++)
             {
-                t.NextDay(One, id => 80 - t.RepairPenalty(id), out _);
+                t.NextDay(id => 80 - t.RepairPenalty(id), out _, out _);
                 t.UpdateRepairs(g, One, out _, out _);
             }
             Assert.That(t.IsOccupied(1), Is.EqualTo(false));

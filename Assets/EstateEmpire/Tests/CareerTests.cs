@@ -34,16 +34,17 @@ namespace EstateEmpire.Tests
         {
             FloorGrid g = Career.Building();
             var t = new Tenancy(Career.StartMoney);
-            t.SetRent(1, 850);
-            t.SetListed(2, false);
-            for (int day = 0; day < 9; day++) t.NextDay(new[] { 1 }, id => 60, out _);
+            Person person = t.Applicants(g, 1)[0];
+            Assert.That(t.Accept(g, 1, person, true), Is.EqualTo(true));
+            for (int day = 0; day < 9; day++) t.NextDay(id => 60, out _, out _);
             string text = CareerSave.Write(g, t, new[] { 2, 1 });
 
             CareerSave.Read(text, out FloorGrid grid, out Tenancy loaded, out var owned);
             Assert.That(CareerSave.Write(grid, loaded, owned), Is.EqualTo(text));
             Assert.That(loaded.IsOccupied(1), Is.EqualTo(true));
             Assert.That(loaded.Money, Is.EqualTo(t.Money));
-            Assert.That(loaded.IsListed(2), Is.EqualTo(false));
+            Assert.That(loaded.Tenant(1).Name, Is.EqualTo(person.Name));
+            Assert.That(loaded.Rent(1), Is.EqualTo(t.Rent(1)));
         }
 
         [Test]
@@ -86,11 +87,12 @@ namespace EstateEmpire.Tests
         public void TheCommonCornerRaisesHappinessAndSurvivesSaving()
         {
             FloorGrid g = Career.Building();
-            int before = Happiness.Score(g, 2, 1100, true);
+            Person person = Person.Find("Kuba");
+            int before = Happiness.Score(g, 2, person, true);
             Career.FurnishCorner(g);
             FloorGrid loaded = FloorPlanFile.Read(FloorPlanFile.Write(g));
             Assert.That(Career.HasCorner(loaded), Is.EqualTo(true));
-            Assert.That(Happiness.Score(loaded, 2, 1100, true), Is.EqualTo(before + Happiness.CornerBonus));
+            Assert.That(Happiness.Score(loaded, 2, person, true), Is.EqualTo(before + Happiness.CornerBonus));
         }
 
         [Test]

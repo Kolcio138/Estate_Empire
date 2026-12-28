@@ -25,7 +25,13 @@ namespace EstateEmpire.Core
         {
             uint n = unchecked((uint)(apartment * 1000003 + movedInDay));
             n = Mix(n);
-            var lifestyle = (Lifestyle)(n % 4);
+            return Of((Lifestyle)(n % 4), apartment, movedInDay);
+        }
+
+        /// <summary>The routine of someone whose lifestyle is known.</summary>
+        public static Routine Of(Lifestyle lifestyle, int apartment, int movedInDay)
+        {
+            uint n = Mix(unchecked((uint)(apartment * 1000003 + movedInDay)));
             uint quarter = Mix(n); // picks the leaving time, in quarter hours
 
             switch (lifestyle)

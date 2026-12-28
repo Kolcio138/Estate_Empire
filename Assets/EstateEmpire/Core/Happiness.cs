@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace EstateEmpire.Core
 {
-    /// <summary>How well an apartment suits its rent. All numbers are provisional.</summary>
+    /// <summary>What an apartment is worth and how its tenant feels. All numbers are provisional.</summary>
     public static class Happiness
     {
         public static float Area(FloorGrid grid, int id)
@@ -20,27 +20,41 @@ namespace EstateEmpire.Core
         private static bool Has(FloorGrid grid, int id, FurnitureType type) =>
             grid.Furniture.Any(f => f.Type == type && grid.GetUnit(f.X, f.Y, Side.North) == id);
 
-        /// <summary>The monthly rent this home feels worth.</summary>
-        public static int FairRent(FloorGrid grid, int id) =>
-            600 + (int)(8 * Area(grid, id))
-            + (Has(grid, id, FurnitureType.Sofa) ? 100 : 0)
-            + (Has(grid, id, FurnitureType.Table) ? 100 : 0);
+        /// <summary>The monthly rent the size alone is worth. Applicants add their own extra.</summary>
+        public static int BaseRent(FloorGrid grid, int id) => 600 + (int)(8 * Area(grid, id));
+
+        /// <summary>True if the apartment has what this person asks for.</summary>
+        public static bool Meets(FloorGrid grid, int id, Person person)
+        {
+            switch (person.Demand)
+            {
+                case Demand.Table: return Has(grid, id, FurnitureType.Table);
+                case Demand.Sofa: return Has(grid, id, FurnitureType.Sofa);
+                case Demand.SofaAndTable:
+                    return Has(grid, id, FurnitureType.Sofa) && Has(grid, id, FurnitureType.Table);
+                case Demand.Space: return Area(grid, id) >= Person.SpaceWanted;
+                default: return true;
+            }
+        }
 
         public const int CornerBonus = 5; // for having somewhere to meet
+        public const int ComfortBonus = 5; // each for a sofa and a table
 
-        /// <summary>0 to 100. 70 means the rent is exactly fair.</summary>
-        public static int Score(FloorGrid grid, int id, int rent, bool complete)
+        /// <summary>0 to 100. The rent was agreed, so it no longer matters here.</summary>
+        public static int Score(FloorGrid grid, int id, Person person, bool complete)
         {
-            int score = 70 + (FairRent(grid, id) - rent) / 5 - (complete ? 0 : 40)
+            int score = 70 - (complete ? 0 : 40) - (Meets(grid, id, person) ? 0 : 40)
+                + (Has(grid, id, FurnitureType.Sofa) ? ComfortBonus : 0)
+                + (Has(grid, id, FurnitureType.Table) ? ComfortBonus : 0)
                 + (Career.HasCorner(grid) ? CornerBonus : 0);
             return Math.Max(0, Math.Min(100, score));
         }
 
-        public static List<string> Hints(FloorGrid grid, int id, int rent, bool complete)
+        public static List<string> Hints(FloorGrid grid, int id, Person person, bool complete)
         {
             var hints = new List<string>();
             if (!complete) hints.Add("Something essential is missing");
-            if (rent > FairRent(grid, id)) hints.Add("Rent is high for this home");
+            if (!Meets(grid, id, person)) hints.Add("Wants " + person.Wants);
             if (!Has(grid, id, FurnitureType.Sofa)) hints.Add("A sofa would help");
             if (!Has(grid, id, FurnitureType.Table)) hints.Add("A table would help");
             return hints;

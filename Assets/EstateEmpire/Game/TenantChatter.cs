@@ -89,11 +89,12 @@ namespace EstateEmpire.Game
             var about = new List<string>();
             if (tenancy.Mood(id) >= 70) about.AddRange(Happy);
             if (tenancy.Mood(id) < Tenancy.UnhappyBelow) about.AddRange(Unhappy);
-            foreach (string hint in Happiness.Hints(grid, id, tenancy.Rent(id), complete))
+            Person person = tenancy.Tenant(id);
+            about.Add(person.Quote);
+            foreach (string hint in Happiness.Hints(grid, id, person, complete))
             {
                 if (hint == "A sofa would help") about.Add("I wish I had a sofa.");
                 else if (hint == "A table would help") about.Add("Eating on the floor again...");
-                else if (hint == "Rent is high for this home") about.Add("This rent is steep.");
                 else about.Add("Something's missing here!");
             }
             return about.Count > 0 ? Any(about) : Any(Random_);

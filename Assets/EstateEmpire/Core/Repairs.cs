@@ -27,7 +27,8 @@ namespace EstateEmpire.Core
 
         /// <summary>How much happiness the broken things take away.</summary>
         public int RepairPenalty(int id) => broken.Where(b => b.Key.id == id)
-            .Sum(b => Math.Min(MaxPenalty, BrokenPenalty + PenaltyPerDay * b.Value));
+            .Sum(b => Math.Min(MaxPenalty, BrokenPenalty + PenaltyPerDay * b.Value))
+            * (Tenant(id)?.Fussy == true ? 2 : 1);
 
         public bool TryRepair(int id, FurnitureType type) =>
             IsBroken(id, type) && TrySpend(RepairCost(type)) && broken.Remove((id, type));

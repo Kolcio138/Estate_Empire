@@ -94,6 +94,66 @@ namespace EstateEmpire.Tests
         }
 
         [Test]
+        public void TheHallCanBeFurnishedOnlyOnceTheCornerIsOwned()
+        {
+            FloorGrid before = Career.Building(), after = Career.Building();
+            RoomMap map = RoomDetector.Detect(after);
+            var bench = new Furniture(FurnitureType.Bench, 19, 17, 0);
+            Assert.That(FurnitureRules.WhyNot(after, map, bench), Is.EqualTo(null));
+            after.AddFurniture(bench);
+            Assert.That(Career.OnlyOwnChanged(before, after, Owned), Is.EqualTo(false));
+            Assert.That(Career.OnlyOwnChanged(before, after, Owned, true), Is.EqualTo(true));
+        }
+
+        [Test]
+        public void TheHallDoesNotIncludeTheCorridorOrApartments()
+        {
+            FloorGrid g = Career.Building();
+            Assert.That(Career.InHall(g, 17, 16), Is.EqualTo(true));
+            Assert.That(Career.InHall(g, 11, 16), Is.EqualTo(false));
+            Assert.That(Career.InHall(g, 23, 16), Is.EqualTo(false));
+            Assert.That(Career.InHall(g, 12, 14), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void PeopleMeetOnSeatsAndNeverOnTheTable()
+        {
+            FloorGrid g = Career.Building();
+            Career.FurnishCorner(g);
+            var spots = Career.MeetingSpots(g);
+            Assert.That(spots.Count, Is.EqualTo(2));
+            Assert.That(spots.Contains((17, 16)), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void ChairsInAnApartmentAreNotACommonCorner()
+        {
+            FloorGrid g = Career.Building();
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 10, 14, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 11, 15, 0));
+            Assert.That(Career.HasCorner(g), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void AChairTurnsToFaceTheTableBesideIt()
+        {
+            FloorGrid g = Career.Building();
+            g.AddFurniture(new Furniture(FurnitureType.Table, 17, 16, 0));
+            Assert.That(FurnitureRules.ChairRotation(g, 17, 15, 1), Is.EqualTo(2));
+            Assert.That(FurnitureRules.ChairRotation(g, 16, 16, 0), Is.EqualTo(3));
+            Assert.That(FurnitureRules.ChairRotation(g, 20, 18, 1), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void OwningTheCornerIsSaved()
+        {
+            var t = new Tenancy(Career.StartMoney) { CornerOwned = true };
+            string text = CareerSave.Write(Career.Building(), t, new[] { 4 });
+            CareerSave.Read(text, out _, out Tenancy loaded, out _);
+            Assert.That(loaded.CornerOwned, Is.EqualTo(true));
+        }
+
+        [Test]
         public void TenApartmentsArePricedByArea()
         {
             FloorGrid g = Career.Building();

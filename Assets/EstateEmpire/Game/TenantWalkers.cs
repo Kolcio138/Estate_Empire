@@ -56,17 +56,23 @@ namespace EstateEmpire.Game
             }
 
             if ((untilMeeting -= time) > 0f) return;
-            var chairs = grid.Furniture.Where(f => f.Type == FurnitureType.Chair).ToList();
+            var spots = Career.MeetingSpots(grid);
             var idle = walkers.Where(w => w.Value.Path.Count == 0 && !w.Value.Leaving).Select(w => w.Key)
                 .OrderBy(_ => Random.value).ToList();
-            if (chairs.Count < 2 || idle.Count < 2) return;
+            if (spots.Count < 2 || idle.Count < 2) return;
+
+            // One spot by chance, then the one nearest to it, so the two can talk.
+            var one = spots[Random.Range(0, spots.Count)];
+            var two = spots.Where(s => s != one)
+                .OrderBy(s => (s.x - one.x) * (s.x - one.x) + (s.y - one.y) * (s.y - one.y)).First();
+            var seats = new[] { one, two };
 
             var ways = new List<List<Spot>>();
             for (int i = 0; i < 2; i++)
             {
                 Spot here = walkers[idle[i]].At;
                 ways.Add(Walking.Path(grid, idle[i], s => s.Equals(here),
-                    new Spot(chairs[i].X, chairs[i].Y, Side.North)));
+                    new Spot(seats[i].x, seats[i].y, Side.North)));
             }
             if (ways[0] == null || ways[1] == null)
             {
@@ -180,14 +186,15 @@ namespace EstateEmpire.Game
         private static bool Goal(FloorGrid grid, int id, out Spot goal)
         {
             var spots = grid.Furniture
-                .Where(f => grid.GetUnit(f.X, f.Y, Side.North) == id)
+                .Where(f => f.Type != FurnitureType.Table && grid.GetUnit(f.X, f.Y, Side.North) == id)
                 .Select(f => new Spot(f.X, f.Y, Side.North))
                 .ToList();
 
             if (spots.Count == 0)
                 for (int x = 0; x < grid.Width; x++)
                     for (int y = 0; y < grid.Height; y++)
-                        if (grid.GetUnit(x, y, Side.North) == id)
+                        if (grid.GetUnit(x, y, Side.North) == id
+                            && FurnitureRules.At(grid, x, y)?.Type != FurnitureType.Table)
                             spots.Add(new Spot(x, y, Side.North));
 
             goal = spots.Count > 0 ? spots[Random.Range(0, spots.Count)] : default(Spot);

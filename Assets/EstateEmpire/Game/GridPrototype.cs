@@ -33,6 +33,7 @@ namespace EstateEmpire.Game
         private static readonly Color Floor = new Color(0.22f, 0.24f, 0.27f);
         private static readonly Color GridLine = new Color(0.36f, 0.38f, 0.42f);
         private static readonly Color Wall = new Color(0.97f, 0.97f, 0.95f);
+        private static readonly Color HallTint = new Color(0.95f, 0.75f, 0.35f);
         private static readonly Color Preview = new Color(1f, 0.85f, 0.2f, 0.7f);
 
         private static readonly Color DoorColor = new Color(0.72f, 0.46f, 0.22f);
@@ -57,6 +58,12 @@ namespace EstateEmpire.Game
         private Tool tool = Tool.View;
         private Tool lastBuildTool = Tool.Wall;
         private static readonly int[] Speeds = { 1, 3, 7, 15 };
+        private static readonly FurnitureType[] ForSale = // everything except junk
+        {
+            FurnitureType.Bed, FurnitureType.Sofa, FurnitureType.Table, FurnitureType.Chair,
+            FurnitureType.Bench, FurnitureType.Coffee, FurnitureType.Toilet, FurnitureType.Shower,
+            FurnitureType.Stove, FurnitureType.Fridge
+        };
         private int speed; // index into Speeds
         private GUIContent[] speedButtons;
         private TenantChatter chatter = new TenantChatter();
@@ -74,7 +81,7 @@ namespace EstateEmpire.Game
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
         private static readonly Rect CardArea = new Rect(10, TopBar + 40, 250, 275);
         private const float TopBar = 40f;
-        private const float BottomBar = 76f;
+        private const float BottomBar = 102f; // tools, and up to two rows of choices
         private Zone zoneType = Zone.Kitchen;
         private RoomClass roomClass = RoomClass.Bedroom;
         private int apartment = 1; // the one being edited
@@ -228,7 +235,7 @@ namespace EstateEmpire.Game
                     if (Keyboard.current.tabKey.wasPressedThisFrame)
                     {
                         if (tool == Tool.Furniture)
-                            furnitureType = (FurnitureType)(((int)furnitureType + 1) % 7);
+                            furnitureType = ForSale[(System.Array.IndexOf(ForSale, furnitureType) + 1) % ForSale.Length];
                         if (tool == Tool.Zone) zoneType = (Zone)((int)zoneType % 3 + 1);
                         if (tool == Tool.Room) roomClass = (RoomClass)((int)roomClass % 4 + 1);
                     }
@@ -390,7 +397,7 @@ namespace EstateEmpire.Game
                     heldRotation = under.Rotation;
                     return;
                 }
-                var item = new Furniture(furnitureType, x, y, rotation);
+                Furniture item = NewItem(x, y);
                 string reason = FurnitureRules.WhyNot(grid, rooms, item);
                 if (reason != null) Show(reason);
                 else
@@ -408,6 +415,11 @@ namespace EstateEmpire.Game
             }
         }
 
+        // A chair placed beside a table turns to face it.
+        private Furniture NewItem(int x, int y) => new Furniture(furnitureType, x, y,
+            furnitureType == FurnitureType.Chair
+                ? FurnitureRules.ChairRotation(grid, x, y, rotation) : rotation);
+
         // Where the dragged item would land, keeping the grabbed square under the cursor.
         private Furniture Dragged(float px, float py)
         {
@@ -422,6 +434,9 @@ namespace EstateEmpire.Game
         {
             Furniture old = held, moved = Dragged(px, py);
             held = null;
+            if (moved.Type == FurnitureType.Chair)
+                moved = new Furniture(moved.Type, moved.X, moved.Y,
+                    FurnitureRules.ChairRotation(grid, moved.X, moved.Y, moved.Rotation));
             if (moved.X == old.X && moved.Y == old.Y && moved.Rotation == old.Rotation) return;
 
             beforeEdit = FloorPlanFile.Write(grid);
@@ -514,12 +529,12 @@ namespace EstateEmpire.Game
                 }
             }
             if (career && beforeEdit != null
-                && !Career.OnlyOwnChanged(FloorPlanFile.Read(beforeEdit), grid, owned))
+                && !Career.OnlyOwnChanged(FloorPlanFile.Read(beforeEdit), grid, owned, tenancy.CornerOwned))
             {
                 grid = FloorPlanFile.Read(beforeEdit);
                 Detect();
                 UpdateApartments(false);
-                Show("You can only change the inside of your own apartment");
+                Show("You can only change your own apartment or common corner");
                 return;
             }
             if (beforeEdit != null && !isMove)
@@ -890,6 +905,8 @@ namespace EstateEmpire.Game
                 case FurnitureType.Sofa: return new Color(0.35f, 0.30f, 0.65f);
                 case FurnitureType.Chair: return new Color(0.80f, 0.62f, 0.40f);
                 case FurnitureType.Table: return new Color(0.60f, 0.42f, 0.25f);
+                case FurnitureType.Bench: return new Color(0.45f, 0.55f, 0.30f);
+                case FurnitureType.Coffee: return new Color(0.45f, 0.22f, 0.20f);
                 case FurnitureType.Toilet: return new Color(0.92f, 0.94f, 0.96f);
                 case FurnitureType.Shower: return new Color(0.55f, 0.82f, 0.95f);
                 case FurnitureType.Stove: return new Color(0.20f, 0.20f, 0.22f);
@@ -900,12 +917,14 @@ namespace EstateEmpire.Game
         // A rectangle with a darker strip along its back, which shows the rotation.
         private void AddFurnitureShape(Furniture f, Color color)
         {
-            const float gap = 0.12f;
+            // Chairs are small and tables have no back, so the two are easy to tell apart.
+            float gap = f.Type == FurnitureType.Chair ? 0.24f : 0.12f;
             float x0 = f.X + gap, y0 = f.Y + gap, x1 = f.X + f.Width - gap, y1 = f.Y + f.Depth - gap;
             AddRect(x0, y0, x1, y1, color);
 
             const float back = 0.18f;
             var dark = new Color(color.r * 0.6f, color.g * 0.6f, color.b * 0.6f, color.a);
+            if (f.Type == FurnitureType.Table) return;
             switch (f.Rotation)
             {
                 case 0: AddRect(x0, y1 - back, x1, y1, dark); break;
@@ -956,8 +975,11 @@ namespace EstateEmpire.Game
                         int id = rooms.RoomIndexAt(x, y, (Side)s);
                         Corners((Side)s, out Vector2 a, out Vector2 b);
                         var origin = new Vector2(x, y);
-                        AddTriangle(origin + a, origin + b, origin + new Vector2(0.5f, 0.5f),
-                            TriangleColor(id, grid.GetZone(x, y, (Side)s)));
+                        Color color = TriangleColor(id, grid.GetZone(x, y, (Side)s));
+                        // A light tint shows where common furniture can be placed.
+                        if (career && tenancy.CornerOwned && Career.InHall(grid, x, y))
+                            color = Color.Lerp(color, HallTint, 0.18f);
+                        AddTriangle(origin + a, origin + b, origin + new Vector2(0.5f, 0.5f), color);
                     }
 
             for (int i = 0; i <= Size; i++)
@@ -982,7 +1004,7 @@ namespace EstateEmpire.Game
             else if (hovering && tool == Tool.Furniture && px >= 0f && py >= 0f && px < Size && py < Size
                 && FurnitureRules.At(grid, (int)px, (int)py) == null)
             {
-                var ghost = new Furniture(furnitureType, (int)px, (int)py, rotation);
+                Furniture ghost = NewItem((int)px, (int)py);
                 AddFurnitureShape(ghost, FurnitureRules.WhyNot(grid, rooms, ghost) == null
                     ? new Color(0.3f, 0.9f, 0.4f, 0.6f) : new Color(0.95f, 0.25f, 0.2f, 0.6f));
             }
@@ -1211,10 +1233,13 @@ namespace EstateEmpire.Game
             GUILayout.BeginHorizontal();
             if (tool == Tool.Furniture)
             {
-                for (int i = 0; i < 7; i++)
-                    if (GUILayout.Button(Mark((FurnitureType)i == furnitureType) + (FurnitureType)i
-                        + " " + Costs.Of((FurnitureType)i)))
-                        furnitureType = (FurnitureType)i;
+                foreach (FurnitureType type in ForSale)
+                {
+                    // Ten kinds do not fit in one row.
+                    if (type == ForSale[5]) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); }
+                    if (GUILayout.Button(Mark(type == furnitureType) + type + " " + Costs.Of(type)))
+                        furnitureType = type;
+                }
                 if (GUILayout.Button("Rotate (R)")) rotation = (rotation + 1) % 4;
             }
             else if (tool == Tool.Room)
@@ -1240,24 +1265,39 @@ namespace EstateEmpire.Game
 
         private static string Mark(bool selected) => selected ? "> " : "";
 
-        private void DrawCornerChoice()
+        // In the "For sale" list until it is bought; faded while the conditions are not met.
+        private void DrawCornerForSale()
+        {
+            int mine = owned.Count, price = Career.CornerPrice, needed = Career.CornerNeedsApartments;
+            bool enough = mine >= needed, affordable = tenancy.Money >= price;
+            string conditions = "To buy the common corner:\n"
+                + (enough ? "[done] " : "[missing] ") + "Own " + needed + " apartments (" + mine + " now)\n"
+                + (affordable ? "[done] " : "[missing] ") + "Have " + price + " money";
+
+            Color normal = GUI.color;
+            // Faded rather than disabled, so that hovering still shows the conditions.
+            if (!enough || !affordable) GUI.color = new Color(1f, 1f, 1f, 0.4f);
+            bool clicked = GUILayout.Button(new GUIContent("Common corner  ·  " + price, conditions));
+            GUI.color = normal;
+
+            if (clicked && enough && tenancy.TrySpend(price))
+            {
+                tenancy.CornerOwned = true;
+                // An earlier game may already have furniture standing there.
+                if (!Career.HasCorner(grid)) Career.FurnishCorner(grid);
+                FindLabelPoints();
+                saleTab = false;
+                Show("The hall is yours to furnish: press B and pick Furniture");
+            }
+        }
+
+        private void DrawCornerStatus()
         {
             GUILayout.BeginVertical(GUI.skin.box);
-            if (Career.HasCorner(grid))
-                GUILayout.Label("Common corner: tenants +" + Happiness.CornerBonus + " happiness");
-            else if (owned.Count < Career.CornerNeedsApartments)
-                GUILayout.Label("Common corner: own " + Career.CornerNeedsApartments + " apartments to unlock");
-            else
-            {
-                GUI.enabled = tenancy.Money >= Career.CornerPrice;
-                if (GUILayout.Button("Common corner: furnish for " + Career.CornerPrice)
-                    && tenancy.TrySpend(Career.CornerPrice))
-                {
-                    Career.FurnishCorner(grid);
-                    Show("The corridor now has somewhere to meet");
-                }
-                GUI.enabled = true;
-            }
+            GUILayout.Label("Common corner (tinted on the map)");
+            GUILayout.Label(Career.HasCorner(grid)
+                ? "Tenants +" + Happiness.CornerBonus + " happiness"
+                : "Add two seats for +" + Happiness.CornerBonus + " happiness");
             GUILayout.EndVertical();
         }
 
@@ -1314,7 +1354,8 @@ namespace EstateEmpire.Game
             }
             else if (shown.Count > 0) GUILayout.Label("Select an apartment.");
 
-            if (career && !sale) DrawCornerChoice();
+            if (career && sale && !tenancy.CornerOwned) DrawCornerForSale();
+            if (career && !sale && tenancy.CornerOwned) DrawCornerStatus();
             GUILayout.EndArea();
 
             if (pendingTab >= 0)
@@ -1534,7 +1575,10 @@ namespace EstateEmpire.Game
         {
             if (string.IsNullOrEmpty(GUI.tooltip)) return;
             Vector2 mouse = Event.current.mousePosition;
-            GUI.Box(new Rect(mouse.x - 20, mouse.y + 20, 150, 24), GUI.tooltip);
+            int lines = GUI.tooltip.Split('\n').Length;
+            float width = lines > 1 ? 250f : 150f;
+            float x = Mathf.Min(mouse.x - 20, Screen.width - width - 4);
+            GUI.Box(new Rect(x, mouse.y + 20, width, 8 + 16 * lines), GUI.tooltip);
         }
 
         private void DrawScreen()

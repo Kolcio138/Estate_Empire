@@ -66,15 +66,43 @@ namespace EstateEmpire.Core
             }
         }
 
-        // The common corner: a table and two chairs in the central hall.
+        // The common corner: the central hall, furnished by the player once it is bought.
         public const int CornerPrice = 400;
         public const int CornerNeedsApartments = 2; // stands in for the other owners agreeing
 
-        public static bool HasCorner(FloorGrid g) => g.Furniture.Any(f => f.Type == FurnitureType.Chair);
+        /// <summary>True for a whole square of the central hall, where common furniture can go.</summary>
+        public static bool InHall(FloorGrid g, int x, int y) =>
+            x >= 12 && x < 23 && y >= 14 && y < 20 && x < g.Width && y < g.Height
+            && Enumerable.Range(0, 4).All(s => g.GetUnit(x, y, (Side)s) == 0);
 
+        /// <summary>
+        /// Squares where people meet: each seat in the hall, and the free squares beside a
+        /// coffee machine there. Tables are never one.
+        /// </summary>
+        public static List<(int x, int y)> MeetingSpots(FloorGrid g)
+        {
+            var spots = new List<(int x, int y)>();
+            foreach (Furniture f in g.Furniture)
+            {
+                if (!InHall(g, f.X, f.Y)) continue;
+                if (f.Type == FurnitureType.Chair || f.Type == FurnitureType.Sofa || f.Type == FurnitureType.Bench)
+                    for (int x = f.X; x < f.X + f.Width; x++)
+                        for (int y = f.Y; y < f.Y + f.Depth; y++)
+                            spots.Add((x, y));
+                else if (f.Type == FurnitureType.Coffee)
+                    foreach (var (x, y) in new[] { (f.X + 1, f.Y), (f.X - 1, f.Y), (f.X, f.Y + 1), (f.X, f.Y - 1) })
+                        if (InHall(g, x, y) && FurnitureRules.At(g, x, y) == null) spots.Add((x, y));
+            }
+            return spots.Distinct().ToList();
+        }
+
+        /// <summary>Tenants are happier when two people have somewhere to meet.</summary>
+        public static bool HasCorner(FloorGrid g) => MeetingSpots(g).Count >= 2;
+
+        /// <summary>The furniture that comes with buying the corner.</summary>
         public static void FurnishCorner(FloorGrid g)
         {
-            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 15, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 15, 2));
             g.AddFurniture(new Furniture(FurnitureType.Table, 17, 16, 0));
             g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 17, 0));
         }
@@ -86,8 +114,9 @@ namespace EstateEmpire.Core
                 g.RemoveFurniture(f);
         }
 
-        /// <summary>True if the edit changed nothing outside the owned apartments.</summary>
-        public static bool OnlyOwnChanged(FloorGrid before, FloorGrid after, ICollection<int> owned)
+        /// <summary>True if the edit changed nothing outside what the player owns.</summary>
+        public static bool OnlyOwnChanged(FloorGrid before, FloorGrid after, ICollection<int> owned,
+            bool cornerOwned = false)
         {
             bool Mine(int x, int y, Side side) =>
                 x >= 0 && y >= 0 && x < before.Width && y < before.Height
@@ -129,7 +158,8 @@ namespace EstateEmpire.Core
             return before.Furniture.Where(f => !now.Contains(Name(f)))
                 .Concat(after.Furniture.Where(f => !old.Contains(Name(f))))
                 .All(f => Enumerable.Range(f.X, f.Width).All(x =>
-                    Enumerable.Range(f.Y, f.Depth).All(y => Square(x, y))));
+                    Enumerable.Range(f.Y, f.Depth).All(y =>
+                        Square(x, y) || (cornerOwned && InHall(before, x, y)))));
         }
     }
 
@@ -160,6 +190,8 @@ namespace EstateEmpire.Core
             }
             tenancy = Tenancy.Load(lines.Skip(2).Take(plan - 2));
             grid = FloorPlanFile.Read(string.Join("\n", lines.Skip(plan + 1)));
+            // Saves from before the corner was recorded: its furniture shows it was bought.
+            if (Career.HasCorner(grid)) tenancy.CornerOwned = true;
         }
     }
 }

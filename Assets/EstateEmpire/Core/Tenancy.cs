@@ -31,6 +31,7 @@ namespace EstateEmpire.Core
         public IEnumerable<string> SaveLines()
         {
             yield return $"money {Day} {Money}";
+            if (CornerOwned) yield return "corner";
             foreach (int id in rents.Keys.Union(daysRented.Keys).Union(unlisted).OrderBy(i => i))
             {
                 string line = $"apartment {id} {Rent(id)} {(IsListed(id) ? 1 : 0)}";
@@ -60,6 +61,7 @@ namespace EstateEmpire.Core
                     t.Day = n[1];
                     t.Money = n[2];
                 }
+                else if (!first && p[0] == "corner" && p.Length == 1) t.CornerOwned = true;
                 else if (!first && p[0] == "apartment" && (p.Length == 4 || p.Length == 8))
                 {
                     t.rents[n[1]] = n[2];
@@ -89,6 +91,7 @@ namespace EstateEmpire.Core
         public int Mood(int id) => moods.TryGetValue(id, out int mood) ? mood : 0;
 
         public int Day { get; private set; } = 1;
+        public bool CornerOwned { get; set; } // the player may furnish the central hall
         public const int StartMoney = 3000;
         public int Money { get; private set; }
 

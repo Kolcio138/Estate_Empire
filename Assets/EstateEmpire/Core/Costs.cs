@@ -19,6 +19,9 @@ namespace EstateEmpire.Core
                 case FurnitureType.Bed: return 300;
                 case FurnitureType.Sofa: return 400;
                 case FurnitureType.Table: return 200;
+                case FurnitureType.Chair: return 80;
+                case FurnitureType.Bench: return 150;
+                case FurnitureType.Coffee: return 250;
                 case FurnitureType.Toilet: return 200;
                 case FurnitureType.Shower: return 300;
                 case FurnitureType.Stove: return 250;

@@ -97,6 +97,10 @@ namespace EstateEmpire.Core
                         problems.Add(needed + " needs a " + type.ToString().ToLower());
             }
 
+            int junk = grid.Furniture.Count(f =>
+                f.Type == FurnitureType.Junk && mine.Contains(map.RoomIndexAt(f.X, f.Y, Side.North)));
+            if (junk > 0) problems.Add("Old junk to throw out: " + junk);
+
             List<(int, int)> doors = Doors(grid, map);
 
             // Public space: outside, plus corridors reachable from outside through doors.

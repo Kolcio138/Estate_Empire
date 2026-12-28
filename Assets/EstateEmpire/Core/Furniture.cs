@@ -3,7 +3,7 @@ using System.Linq;
 
 namespace EstateEmpire.Core
 {
-    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge }
+    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk, Chair, Bench, Coffee } // Coffee: a coffee machine
 
     /// <summary>One placed item. Size is in whole squares; rotation is 0 to 3 quarter turns.</summary>
     public class Furniture
@@ -21,7 +21,7 @@ namespace EstateEmpire.Core
             Rotation = rotation;
         }
 
-        private int BaseWidth => Type == FurnitureType.Sofa ? 2 : 1;
+        private int BaseWidth => Type == FurnitureType.Sofa || Type == FurnitureType.Bench ? 2 : 1;
         private int BaseDepth => Type == FurnitureType.Bed ? 2 : 1;
 
         public int Width => Rotation % 2 == 0 ? BaseWidth : BaseDepth;
@@ -50,6 +50,22 @@ namespace EstateEmpire.Core
 
     public static class FurnitureRules
     {
+        /// <summary>
+        /// The rotation that turns a chair here towards a table beside it, or the given one if
+        /// there is no table. Rotation says which side the back is on: north, east, south, west.
+        /// </summary>
+        public static int ChairRotation(FloorGrid grid, int x, int y, int otherwise)
+        {
+            bool Table(int tx, int ty) =>
+                grid.Furniture.Any(f => f.Type == FurnitureType.Table && f.Covers(tx, ty));
+
+            if (Table(x, y + 1)) return 2;
+            if (Table(x + 1, y)) return 3;
+            if (Table(x, y - 1)) return 0;
+            if (Table(x - 1, y)) return 1;
+            return otherwise;
+        }
+
         public static Furniture At(FloorGrid grid, int x, int y) =>
             grid.Furniture.FirstOrDefault(f => f.Covers(x, y));
 
@@ -72,6 +88,20 @@ namespace EstateEmpire.Core
                 }
 
             return IsCrossed(grid, item) ? "A wall is in the way" : null;
+        }
+
+        /// <summary>
+        /// False if an edit takes furniture out of an occupied apartment, or leaves it
+        /// incomplete. Moving things inside the apartment and adding more is fine.
+        /// </summary>
+        public static bool TenantKeepsFurniture(FloorGrid before, FloorGrid after, RoomMap map, int id)
+        {
+            int Count(FloorGrid g, FurnitureType type) =>
+                g.Furniture.Count(f => f.Type == type && g.GetUnit(f.X, f.Y, Side.North) == id);
+
+            return before.Furniture.Where(f => f.Type != FurnitureType.Junk)
+                    .All(f => Count(after, f.Type) >= Count(before, f.Type))
+                && Apartments.Problems(after, map, id).Count == 0;
         }
 
         /// <summary>True if a door in this wall piece would open into furniture.</summary>

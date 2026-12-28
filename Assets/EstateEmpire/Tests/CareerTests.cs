@@ -161,8 +161,8 @@ namespace EstateEmpire.Tests
             Assert.That(Apartments.Ids(g).Count, Is.EqualTo(areas.Length));
             for (int id = 1; id <= areas.Length; id++)
                 Assert.That(Happiness.Area(g, id), Is.EqualTo(areas[id - 1]));
-            Assert.That(Career.Price(g, 4), Is.EqualTo(8500));
-            Assert.That(Career.Price(g, 9), Is.EqualTo(12250));
+            Assert.That(Career.Price(g, 4), Is.EqualTo(3400));
+            Assert.That(Career.Price(g, 9), Is.EqualTo(4900));
         }
 
         [Test]

@@ -8,7 +8,7 @@ namespace EstateEmpire.Core
     /// Rent, tenants and money. All tenants are identical.
     /// All numbers are provisional.
     /// </summary>
-    public class Tenancy
+    public partial class Tenancy
     {
         public const int DefaultRent = 800;
         public const int RentStep = 50;
@@ -32,6 +32,9 @@ namespace EstateEmpire.Core
         {
             yield return $"money {Day} {Money}";
             if (CornerOwned) yield return "corner";
+            foreach (int g in Groups) yield return $"group {g} {(AutoRepairOn(g) ? 1 : 0)}";
+            foreach (var m in groupOf.OrderBy(m => m.Key)) yield return $"member {m.Key} {m.Value}";
+            foreach (var b in broken.OrderBy(b => b.Key)) yield return $"broken {b.Key.id} {(int)b.Key.type} {b.Value}";
             foreach (int id in rents.Keys.Union(daysRented.Keys).Union(unlisted).OrderBy(i => i))
             {
                 string line = $"apartment {id} {Rent(id)} {(IsListed(id) ? 1 : 0)}";
@@ -62,6 +65,12 @@ namespace EstateEmpire.Core
                     t.Money = n[2];
                 }
                 else if (!first && p[0] == "corner" && p.Length == 1) t.CornerOwned = true;
+                else if (!first && p[0] == "group" && p.Length == 3) t.autoRepair[n[1]] = n[2] == 1;
+                else if (!first && p[0] == "member" && p.Length == 3 && t.autoRepair.ContainsKey(n[2]))
+                    t.groupOf[n[1]] = n[2];
+                else if (!first && p[0] == "broken" && p.Length == 4
+                    && Array.IndexOf(Breakable, (FurnitureType)n[2]) >= 0)
+                    t.broken[(n[1], (FurnitureType)n[2])] = n[3];
                 else if (!first && p[0] == "apartment" && (p.Length == 4 || p.Length == 8))
                 {
                     t.rents[n[1]] = n[2];
@@ -138,6 +147,8 @@ namespace EstateEmpire.Core
             rents.Remove(id);
             daysRented.Remove(id);
             unlisted.Remove(id);
+            SetGroup(id, 0);
+            foreach (FurnitureType type in BrokenIn(id)) broken.Remove((id, type));
         }
 
         /// <summary>
@@ -150,11 +161,12 @@ namespace EstateEmpire.Core
             left = new List<int>();
             foreach (int id in daysRented.Keys.ToList())
             {
-                if (++daysRented[id] % DaysPerMonth == 0)
-                {
-                    Money += Rent(id);
-                    paid[id] = TotalPaid(id) + Rent(id);
-                }
+                // A share of the monthly rent each day. The shares add up to exactly one rent.
+                int day = ++daysRented[id] % DaysPerMonth;
+                if (day == 0) day = DaysPerMonth;
+                int due = Rent(id) * day / DaysPerMonth - Rent(id) * (day - 1) / DaysPerMonth;
+                Money += due;
+                paid[id] = TotalPaid(id) + due;
 
                 moods[id] += Math.Max(-MoodStep, Math.Min(MoodStep, score(id) - moods[id]));
                 unhappyDays.TryGetValue(id, out int days);

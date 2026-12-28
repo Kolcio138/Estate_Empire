@@ -41,6 +41,39 @@ namespace EstateEmpire.Core
             });
         }
 
+        /// <summary>
+        /// Rooms that a rectangle touches and that belong to no apartment yet. The corners may
+        /// be given in any order.
+        /// </summary>
+        public static List<int> FreeRoomsTouching(FloorGrid grid, RoomMap map,
+            float ax, float ay, float bx, float by)
+        {
+            float left = System.Math.Min(ax, bx), right = System.Math.Max(ax, bx);
+            float bottom = System.Math.Min(ay, by), top = System.Math.Max(ay, by);
+            var touched = new SortedSet<int>();
+            ForEachQuarter(grid, (x, y, side) =>
+            {
+                // The box round this triangle of the square.
+                float x0 = x + (side == Side.East ? 0.5f : 0f), x1 = x + (side == Side.West ? 0.5f : 1f);
+                float y0 = y + (side == Side.North ? 0.5f : 0f), y1 = y + (side == Side.South ? 0.5f : 1f);
+                if (x1 <= left || x0 >= right || y1 <= bottom || y0 >= top) return;
+                int room = map.RoomIndexAt(x, y, side);
+                if (room >= 0) touched.Add(room);
+            });
+            return touched.Where(room => InRoom(grid, map, room).Count == 0).ToList();
+        }
+
+        /// <summary>Makes one new apartment of the rooms. Returns its number, or 0 for none.</summary>
+        public static int Create(FloorGrid grid, RoomMap map, List<int> rooms)
+        {
+            if (rooms.Count == 0) return 0;
+            List<int> used = Ids(grid);
+            int id = 1;
+            while (used.Contains(id)) id++;
+            foreach (int room in rooms) SetRoom(grid, map, room, id);
+            return id;
+        }
+
         public static void Delete(FloorGrid grid, int id)
         {
             ForEachQuarter(grid, (x, y, side) =>

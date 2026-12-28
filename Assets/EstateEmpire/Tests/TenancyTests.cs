@@ -24,13 +24,14 @@ namespace EstateEmpire.Tests
         }
 
         [Test]
-        public void CompleteApartmentFillsAndPaysEverySevenDays()
+        public void CompleteApartmentFillsAndPaysADailyShareOfTheRent()
         {
             var t = new Tenancy();
             Assert.That(Next(t), Is.EqualTo(One));
-            for (int i = 0; i < 6; i++) Next(t);
-            Assert.That(t.Money, Is.EqualTo(Tenancy.StartMoney));
+            Assert.That(t.Money, Is.EqualTo(Tenancy.StartMoney)); // nothing on the day they move in
             Next(t);
+            Assert.That(t.Money, Is.EqualTo(Tenancy.StartMoney + 114));
+            for (int i = 0; i < 6; i++) Next(t);
             Assert.That(t.Money, Is.EqualTo(Tenancy.StartMoney + 800));
         }
 

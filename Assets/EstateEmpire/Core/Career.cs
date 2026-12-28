@@ -8,7 +8,7 @@ namespace EstateEmpire.Core
     public static class Career
     {
         public const int StartMoney = 1500;
-        public const int PricePerSquareMetre = 250;
+        public const int PricePerSquareMetre = 100;
         public const int FirstApartment = 4; // inner left, bottom
 
         /// <summary>What it costs to buy an apartment.</summary>

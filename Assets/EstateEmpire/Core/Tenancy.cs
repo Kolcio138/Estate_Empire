@@ -128,6 +128,8 @@ namespace EstateEmpire.Core
             : !complete ? "Finish the apartment first"
             : BrokenIn(id).Count > 0 ? "Repair what is broken first"
             : !Happiness.Meets(grid, id, person) ? "Needs " + person.Wants
+            : person.Brings is FurnitureType thing && Belongings.FindSpot(grid, id, thing) == null
+                ? "No free spot for their " + Furniture.NameOf(thing)
             : null;
 
         /// <summary>Lets the apartment to an applicant. Rent is paid from the next day.</summary>
@@ -136,6 +138,8 @@ namespace EstateEmpire.Core
             if (WhyNotAccept(grid, id, person, complete) != null || !Applicants(grid, id).Contains(person))
                 return false;
             Restore(id, person, Offer(grid, id, person), 0, Happiness.Score(grid, id, person, complete), 0, 0);
+            if (person.Brings is FurnitureType thing)
+                grid.AddFurniture(Belongings.FindSpot(grid, id, thing));
             return true;
         }
 

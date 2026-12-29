@@ -13,9 +13,9 @@ namespace EstateEmpire.Game
     /// Creates itself when you press Play, so no scene setup is needed.
     /// The floor lies on the XZ plane (grid y = world z), ready for a later 3D view.
     /// </summary>
-    public class GridPrototype : MonoBehaviour
+    public partial class GridPrototype : MonoBehaviour
     {
-        private enum Tool { Wall, Door, Window, Zone, Room, Apartment, Furniture, View }
+        private enum Tool { Wall, Door, Window, Zone, Room, Apartment, Furniture, View, Blueprint }
 
         private struct ZoneLabel
         {
@@ -43,8 +43,14 @@ namespace EstateEmpire.Game
         private readonly List<Color> colors = new List<Color>();
         private readonly List<int> indices = new List<int>();
 
-        private FloorGrid grid;
-        private RoomMap rooms;
+        // One entry per floor. Free Build has a single one.
+        private FloorGrid[] floors;
+        private RoomMap[] floorRooms;
+        private TenantWalkers[] floorWalkers;
+        private int level; // the floor being looked at, 0 is the ground floor
+        private FloorGrid grid { get => floors[level]; set => floors[level] = value; }
+        private RoomMap rooms { get => floorRooms[level]; set => floorRooms[level] = value; }
+        private TenantWalkers walkers => floorWalkers[level];
         private Vector2[] labelPoints;
         private Camera view;
         private Mesh mesh;
@@ -85,14 +91,22 @@ namespace EstateEmpire.Game
 
         // Unowned apartments have neighbours, who are only for show.
         private IEnumerable<int> Neighbours =>
-            career ? apartmentIds.Where(id => !owned.Contains(id)) : Enumerable.Empty<int>();
+            career ? floors.SelectMany(Apartments.Ids).Where(id => !owned.Contains(id)) : Enumerable.Empty<int>();
+
+        private int LevelOf(int id) => career ? Career.FloorOf(id) : 0;
+        private FloorGrid GridOf(int id) => floors[LevelOf(id)];
+        private bool CornerBuilt => career && Career.HasCorner(floors[0]);
         private float confirmUntil;
         private int tenantShown; // apartment of the tenant on the info card, 0 for none
-        private static readonly Rect CardArea = new Rect(10, TopBar + 40, 270, 430);
+        private static readonly Rect CardArea = new Rect(10, TopBar + 40, 270, 480);
         private readonly HashSet<string> collapsed = new HashSet<string>(); // closed sections
         private int activeGroup; // the group being filled by clicking, 0 for none
         private int pendingMove; // apartment waiting for "are you sure?"
         private int applicantsFor; // apartment whose applicant box is open, 0 for none
+        private Dictionary<int, Disturbance> noise = new Dictionary<int, Disturbance>();
+        private const float NoiseRefresh = 1f; // real seconds between recounts
+        private float noiseAge = NoiseRefresh;
+        private bool showNoise;
         // Dragging a rectangle over rooms to make a new unit.
         private bool unitDragging;
         private Vector2 unitFrom, unitTo;
@@ -112,7 +126,6 @@ namespace EstateEmpire.Game
         private readonly List<int> apartmentIds = new List<int>();
         private readonly List<string> selectedProblems = new List<string>();
         private Tenancy tenancy = new Tenancy();
-        private TenantWalkers walkers = new TenantWalkers();
         private string beforeEdit;
         private float dayTimer; // seconds since midnight
         private static readonly Color Night = new Color(0.4f, 0.45f, 0.7f); // multiplies every colour
@@ -122,6 +135,7 @@ namespace EstateEmpire.Game
         private Vector2 panelScroll;
         private bool saleTab; // which apartment list the panel shows
         private int pendingTab = -1;
+        private int pendingLevel = -1; // floor button clicked, applied on the next update
         private bool consoleOpen; // the cheat console, opened with the ` key
         private string consoleText = "";
         private GUIStyle titleStyle;
@@ -152,6 +166,7 @@ namespace EstateEmpire.Game
             gameObject.AddComponent<MeshRenderer>().sharedMaterial = material;
 
             NewGame();
+            LoadBlueprints();
         }
 
         private void NewGame()
@@ -162,7 +177,7 @@ namespace EstateEmpire.Game
             tenantShown = 0;
             activeGroup = pendingMove = applicantsFor = 0;
             unitDragging = false;
-            grid = career ? Career.Building() : new FloorGrid(Size, Size);
+            UseFloors(career ? Career.AllFloors() : new[] { new FloorGrid(Size, Size) });
             tenancy = career ? new Tenancy(Career.StartMoney) : new Tenancy(SandboxMoney);
             owned.Clear();
             if (career) owned.Add(Career.FirstApartment);
@@ -172,9 +187,7 @@ namespace EstateEmpire.Game
             dayTimer = GameClock.SecondsAt(GameClock.StartHour);
             tool = Tool.View;
             lastBuildTool = career ? Tool.Furniture : Tool.Wall;
-            complete.Clear();
-            Detect();
-            UpdateApartments(false);
+            DetectAll();
             savedState = State();
         }
 
@@ -195,6 +208,7 @@ namespace EstateEmpire.Game
             }
             if (UpdateConsole(escape)) escape = false;
             // The applicant box closes by itself once it no longer applies.
+            if (applicantsFor == 0) previews.Clear();
             if (applicantsFor != 0 && (escape || tool != Tool.View || applicantsFor != apartment
                 || activeGroup != 0 || tenancy.IsOccupied(applicantsFor)))
             {
@@ -207,23 +221,40 @@ namespace EstateEmpire.Game
                 return;
             }
 
+            if (pendingLevel >= 0)
+            {
+                SetLevel(pendingLevel);
+                pendingLevel = -1;
+            }
+
+            noiseAge += Time.unscaledDeltaTime;
+            if (noiseAge >= NoiseRefresh)
+            {
+                noise = Noise.Evaluate(floors, Noise.Residents(tenancy));
+                noiseAge = 0f;
+            }
+
             float gameTime = paused || applicantsFor != 0 ? 0f : Time.deltaTime * Speeds[speed];
             dayTimer += gameTime;
             if (dayTimer >= GameClock.SecondsPerDay && stroke == null && zoneStroke == null)
             {
                 dayTimer -= GameClock.SecondsPerDay; // midnight
                 if ((tenancy.Day % Calendar.DaysPerMonth) == 0 // tomorrow starts a month
-                    && apartmentIds.Any(id => (!career || owned.Contains(id))
+                    && floors.SelectMany(Apartments.Ids).Any(id => (!career || owned.Contains(id))
                         && !tenancy.IsOccupied(id) && complete.Contains(id)))
                     Show("New month: new applicants for your vacant apartments");
                 var names = tenancy.Occupied.ToDictionary(id => id, id => tenancy.Tenant(id).Name);
+                // Worked out before the day turns, while every routine is consistent.
+                noise = Noise.Evaluate(floors, Noise.Residents(tenancy));
                 tenancy.NextDay(ScoreOf, out List<int> left, out List<int> finished);
+                noiseAge = float.MaxValue;
                 foreach (int id in left)
                     Show(names[id] + " was unhappy and left apartment " + id);
                 foreach (int id in finished)
                     Show(names[id] + "'s stay in apartment " + id + " is over");
 
-                tenancy.UpdateRepairs(grid, apartmentIds.Where(id => !career || owned.Contains(id)),
+                tenancy.UpdateRepairs(GridOf,
+                    floors.SelectMany(Apartments.Ids).Where(id => !career || owned.Contains(id)).ToList(),
                     out var broke, out var repaired);
                 foreach (var (id, type) in broke)
                     if (!tenancy.AutoRepairs(id) || tenancy.IsBroken(id, type))
@@ -233,9 +264,15 @@ namespace EstateEmpire.Game
                         + Tenancy.RepairCost(type));
             }
 
+            // Whoever has moved out, for any reason, takes their things along.
+            Belongings.Sweep(floors, tenancy);
+
             List<int> home = tenancy.Occupied.Concat(Neighbours).ToList();
             float hour = GameClock.Hour(dayTimer);
-            walkers.Update(grid, rooms, home, id => RoutineOf(id).IsAway(hour), gameTime);
+            for (int f = 0; f < floors.Length; f++)
+                floorWalkers[f].Update(floors[f], floorRooms[f], home.Where(id => LevelOf(id) == f).ToList(),
+                    id => RoutineOf(id).IsAway(hour), gameTime, ExitFrom(f), career && f == 0 || !career);
+            home.RemoveAll(id => LevelOf(id) != level); // only this floor is drawn
             // Only people who are in the building can talk.
             home.RemoveAll(id => !walkers.TryGetPosition(id, out _));
             // Real seconds, so bubbles stay readable at 3x speed.
@@ -244,7 +281,8 @@ namespace EstateEmpire.Game
             else
             {
                 chatter.EndConversation();
-                chatter.Update(grid, tenancy, home, complete, paused ? 0f : Time.deltaTime);
+                chatter.Update(grid, tenancy, home, complete, paused ? 0f : Time.deltaTime,
+                    id => Disturbed(id).Culprit);
             }
 
             // Remember the plan as it was, in case an edit touches an occupied apartment.
@@ -274,6 +312,9 @@ namespace EstateEmpire.Game
                         if (held != null) heldRotation = (heldRotation + 1) % 4;
                         else rotation = (rotation + 1) % 4;
                     }
+                    if (Keyboard.current.digit8Key.wasPressedThisFrame) tool = Tool.Blueprint;
+                    if (tool == Tool.Blueprint && Keyboard.current.rKey.wasPressedThisFrame) TurnStamp();
+                    if (tool == Tool.Blueprint && Keyboard.current.mKey.wasPressedThisFrame) MirrorStamp();
                     if (Keyboard.current.tabKey.wasPressedThisFrame)
                     {
                         if (tool == Tool.Furniture)
@@ -291,7 +332,10 @@ namespace EstateEmpire.Game
                     if (Keyboard.current.digit4Key.wasPressedThisFrame) speed = 3;
                 }
                 if (Keyboard.current.spaceKey.wasPressedThisFrame) paused = !paused;
+                if (Keyboard.current.nKey.wasPressedThisFrame && tool != Tool.Apartment) showNoise = !showNoise;
                 if (Keyboard.current.fKey.wasPressedThisFrame) ResetView();
+                if (Keyboard.current.pageUpKey.wasPressedThisFrame) SetLevel(level + 1);
+                if (Keyboard.current.pageDownKey.wasPressedThisFrame) SetLevel(level - 1);
                 if (stroke == null && zoneStroke == null)
                 {
                     if (Keyboard.current.f5Key.wasPressedThisFrame) Save();
@@ -330,7 +374,10 @@ namespace EstateEmpire.Game
                 return;
             }
 
-            if (DateArea.Contains(new Vector2(at.x, Screen.height - at.y)))
+            if (DateArea.Contains(new Vector2(at.x, Screen.height - at.y))
+                || career && FloorArea.Contains(new Vector2(at.x, Screen.height - at.y))
+                || NoiseArea.Contains(new Vector2(at.x, Screen.height - at.y))
+                || showNoise && LegendArea.Contains(new Vector2(at.x, Screen.height - at.y)))
             {
                 Redraw(false, 0f, 0f);
                 return;
@@ -354,6 +401,7 @@ namespace EstateEmpire.Game
             else if (tool == Tool.Room) HandleRoomClass(mouse, px, py);
             else if (tool == Tool.Apartment) HandleApartment(mouse, px, py);
             else if (tool == Tool.Furniture) HandleFurniture(mouse, px, py);
+            else if (tool == Tool.Blueprint) HandleBlueprint(mouse, px, py, inside);
             else HandleOpening(mouse, px, py, inside);
             Redraw(inside, px, py);
         }
@@ -626,63 +674,42 @@ namespace EstateEmpire.Game
             if (removed > 0) Show("Removed furniture crossed by a wall: " + removed);
             grid.Classes.Prune(rooms);
             Apartments.Normalize(grid, rooms);
-            if (BreaksLease())
+            FloorGrid before = beforeEdit == null ? null : FloorPlanFile.Read(beforeEdit);
+            string refusal = before == null ? null : Refusal(before, grid, rooms);
+            if (refusal == null && before != null && !isMove)
             {
-                grid = FloorPlanFile.Read(beforeEdit);
-                Detect();
-                UpdateApartments(false);
-                Show("Occupied: end the lease before changing the layout");
-                return;
-            }
-            if (beforeEdit != null)
-            {
-                FloorGrid old = FloorPlanFile.Read(beforeEdit);
-                if (tenancy.Occupied.Any(id => !FurnitureRules.TenantKeepsFurniture(old, grid, rooms, id)))
-                {
-                    grid = old;
-                    Detect();
-                    UpdateApartments(false);
-                    Show("The tenant needs that: end the lease first");
-                    return;
-                }
-            }
-            if (career && beforeEdit != null
-                && !Career.OnlyOwnChanged(FloorPlanFile.Read(beforeEdit), grid, owned, tenancy.CornerOwned))
-            {
-                grid = FloorPlanFile.Read(beforeEdit);
-                Detect();
-                UpdateApartments(false);
-                Show("You can only change your own apartment or common corner");
-                return;
-            }
-            if (beforeEdit != null && !isMove)
-            {
-                int cost = Costs.OfChange(FloorPlanFile.Read(beforeEdit), grid);
-                if (!tenancy.TrySpend(cost))
-                {
-                    grid = FloorPlanFile.Read(beforeEdit);
-                    Detect();
-                    UpdateApartments(false);
-                    Show("Not enough money: that costs " + cost);
-                    return;
-                }
-                if (cost > 0) Show("Spent " + cost);
+                int cost = Costs.OfChange(before, grid);
+                if (!tenancy.TrySpend(cost)) refusal = "Not enough money: that costs " + cost;
+                else if (cost > 0) Show("Spent " + cost);
                 else if (cost < 0) Show("Refunded " + -cost);
             }
+            if (refusal != null)
+            {
+                grid = FloorPlanFile.Read(beforeEdit);
+                Detect();
+                UpdateApartments(false);
+                Show(refusal);
+                return;
+            }
             tenancy.PruneBroken(grid);
+            stampVersion++; // the floor changed, so the preview is stale
             FindLabelPoints();
             UpdateApartments(true);
         }
 
-        private bool BreaksLease()
+        // Why an edit of this floor is not allowed, or null. Money is checked separately.
+        private string Refusal(FloorGrid before, FloorGrid after, RoomMap afterRooms)
         {
-            if (beforeEdit == null) return false;
-            FloorGrid old = FloorPlanFile.Read(beforeEdit);
-            RoomMap oldRooms = RoomDetector.Detect(old);
-            foreach (int id in tenancy.Occupied)
-                if (LayoutLock.Fingerprint(old, oldRooms, id) != LayoutLock.Fingerprint(grid, rooms, id))
-                    return true;
-            return false;
+            RoomMap oldRooms = RoomDetector.Detect(before);
+            List<int> here = tenancy.Occupied.Where(i => LevelOf(i) == level).ToList();
+            if (here.Any(id => LayoutLock.Fingerprint(before, oldRooms, id)
+                    != LayoutLock.Fingerprint(after, afterRooms, id)))
+                return "Occupied: end the lease before changing the layout";
+            if (here.Any(id => !FurnitureRules.TenantKeepsFurniture(before, after, afterRooms, id)))
+                return "The tenant needs that: end the lease first";
+            if (career && !Career.OnlyOwnChanged(before, after, owned, tenancy.CornerOwned && level == 0))
+                return "You can only change your own apartment or common corner";
+            return null;
         }
 
         // Rebuilds the status panel, and warns when an edit breaks a finished apartment.
@@ -706,8 +733,58 @@ namespace EstateEmpire.Game
                 if (id == apartment) selectedProblems.AddRange(problems);
             }
 
-            complete.Clear();
+            complete.ExceptWith(ids); // other floors keep their status
             complete.UnionWith(nowComplete);
+        }
+
+        private void UseFloors(FloorGrid[] loaded)
+        {
+            floors = loaded;
+            floorRooms = new RoomMap[floors.Length];
+            floorWalkers = floors.Select(_ => new TenantWalkers()).ToArray();
+            level = career ? Career.FloorOf(Career.FirstApartment) : 0;
+        }
+
+        // Finds the rooms and the finished apartments of every floor, ending on the ground floor.
+        private void DetectAll()
+        {
+            previewKey = null;
+            copying = copyDragging = false;
+            complete.Clear();
+            int ground = owned.Where(id => LevelOf(id) == 0).DefaultIfEmpty(1).Min();
+            for (level = floors.Length - 1; level >= 0; level--)
+            {
+                // The selected apartment must be on the floor being checked.
+                apartment = level == 0 ? ground : level * Career.ApartmentsPerFloor + 1;
+                Detect();
+                UpdateApartments(false);
+            }
+            level = 0;
+        }
+
+        // Where people on a floor come from and go to: outside below, the stairs above.
+        private System.Func<Spot, bool> ExitFrom(int floor)
+        {
+            if (floor == 0) return s => floorRooms[0].RoomIndexAt(s.X, s.Y, s.Side) < 0;
+            return s => floors[floor].Stairs.Contains((s.X, s.Y));
+        }
+
+        private void SetLevel(int wanted)
+        {
+            if (wanted < 0 || wanted >= floors.Length || wanted == level
+                || stroke != null || zoneStroke != null) return;
+            level = wanted;
+            held = null;
+            unitDragging = false;
+            tenantShown = pendingMove = applicantsFor = 0;
+            chatter = new TenantChatter();
+            panelScroll = Vector2.zero;
+            List<int> ids = Apartments.Ids(grid);
+            List<int> mine = ids.Where(owned.Contains).ToList();
+            apartment = mine.Count > 0 ? mine[0] : ids.Count > 0 ? ids[0] : 1;
+            ShowTabOfSelected();
+            FindLabelPoints();
+            UpdateApartments(false);
         }
 
         private int RoomAt(float px, float py)
@@ -817,7 +894,7 @@ namespace EstateEmpire.Game
         }
 
         private string State() =>
-            career ? CareerSave.Write(grid, tenancy, owned) : FloorPlanFile.Write(grid);
+            career ? CareerSave.Write(floors, tenancy, owned) : FloorPlanFile.Write(floors[0]);
 
         private static string CareerPath => Path.Combine(Application.persistentDataPath, "career.txt");
 
@@ -860,20 +937,19 @@ namespace EstateEmpire.Game
                 }
 
                 string text = File.ReadAllText(CurrentPath);
-                FloorGrid loaded;
+                FloorGrid[] loaded;
                 Tenancy money = new Tenancy(SandboxMoney);
                 List<int> mine = null;
                 if (career) CareerSave.Read(text, out loaded, out money, out mine);
-                else loaded = FloorPlanFile.Read(text);
-                if (loaded.Width != Size || loaded.Height != Size)
+                else loaded = new[] { FloorPlanFile.Read(text) };
+                if (loaded.Any(f => f.Width != Size || f.Height != Size))
                     throw new FormatException("The saved grid has a different size.");
 
-                grid = loaded;
+                UseFloors(loaded);
                 tenancy = money;
                 owned.Clear();
                 if (mine != null) owned.UnionWith(mine);
                 // Forget walkers, bubbles and half-finished actions from the old game.
-                walkers = new TenantWalkers();
                 chatter = new TenantChatter();
                 stroke = null;
                 zoneStroke = null;
@@ -883,11 +959,8 @@ namespace EstateEmpire.Game
                 activeGroup = pendingMove = applicantsFor = 0;
                 unitDragging = false;
                 dayTimer = GameClock.SecondsAt(GameClock.StartHour);
-                apartment = owned.Count > 0 ? owned.Min() : 1;
                 saleTab = false;
-                complete.Clear();
-                Detect();
-                UpdateApartments(false);
+                DetectAll();
                 savedState = State();
                 Show("Loaded");
                 return true;
@@ -1022,6 +1095,10 @@ namespace EstateEmpire.Game
             switch (type)
             {
                 case FurnitureType.Junk: return new Color(0.36f, 0.30f, 0.22f);
+                case FurnitureType.DrumKit: return new Color(0.85f, 0.65f, 0.10f);
+                case FurnitureType.StreamDesk: return new Color(0.55f, 0.20f, 0.75f);
+                case FurnitureType.Speaker: return new Color(0.10f, 0.45f, 0.45f);
+                case FurnitureType.Plants: return new Color(0.20f, 0.60f, 0.25f);
                 case FurnitureType.Bed: return new Color(0.75f, 0.30f, 0.35f);
                 case FurnitureType.Sofa: return new Color(0.35f, 0.30f, 0.65f);
                 case FurnitureType.Chair: return new Color(0.80f, 0.62f, 0.40f);
@@ -1046,6 +1123,16 @@ namespace EstateEmpire.Game
             const float back = 0.18f;
             var dark = new Color(color.r * 0.6f, color.g * 0.6f, color.b * 0.6f, color.a);
             if (f.Type == FurnitureType.Table) return;
+            if (f.Type == FurnitureType.DrumKit || f.Type == FurnitureType.Plants)
+            {
+                // Two drums or two pots.
+                float cx = (x0 + x1) / 2f, cy = (y0 + y1) / 2f;
+                float dx = f.Width > f.Depth ? 0.4f : 0f, dy = f.Width > f.Depth ? 0f : 0.4f;
+                if (f.Width == f.Depth) dx = 0.18f;
+                AddCircle(new Vector2(cx - dx, cy - dy), 0.22f, dark);
+                AddCircle(new Vector2(cx + dx, cy + dy), 0.22f, dark);
+                return;
+            }
             switch (f.Rotation)
             {
                 case 0: AddRect(x0, y1 - back, x1, y1, dark); break;
@@ -1095,25 +1182,40 @@ namespace EstateEmpire.Game
                 : Color.white;
             view.backgroundColor = Background * light;
 
+            if (career)
+            {
+                // Seen from an upper floor, the garden lies below and is dimmer.
+                Color full = light;
+                if (level > 0) light = new Color(full.r * 0.6f, full.g * 0.6f, full.b * 0.6f, full.a);
+                Scenery.Draw(AddRect, AddCircle);
+                light = full;
+            }
+
             for (int x = 0; x < Size; x++)
                 for (int y = 0; y < Size; y++)
                     for (int s = 0; s < 4; s++)
                     {
                         int id = rooms.RoomIndexAt(x, y, (Side)s);
+                        if (career && id < 0) continue; // outside, where the garden shows
                         Corners((Side)s, out Vector2 a, out Vector2 b);
                         var origin = new Vector2(x, y);
                         Color color = TriangleColor(id, grid.GetZone(x, y, (Side)s));
                         // A light tint shows where common furniture can be placed.
-                        if (career && tenancy.CornerOwned && Career.InHall(grid, x, y))
+                        if (career && level == 0 && tenancy.CornerOwned && Career.InHall(grid, x, y))
                             color = Color.Lerp(color, HallTint, 0.18f);
                         AddTriangle(origin + a, origin + b, origin + new Vector2(0.5f, 0.5f), color);
                     }
 
-            for (int i = 0; i <= Size; i++)
+            // The garden has no grid lines; in Free Build the whole plot does.
+            for (int i = 0; i <= Size && !career; i++)
             {
                 AddLine(new Vector2(i, 0), new Vector2(i, Size), 0.03f, GridLine);
                 AddLine(new Vector2(0, i), new Vector2(Size, i), 0.03f, GridLine);
             }
+
+            if (showNoise && tool != Tool.Zone) DrawNoiseOverlay();
+
+            foreach (var (x, y) in grid.Stairs) AddStairs(x, y);
 
             foreach (Furniture f in grid.Furniture)
                 if (f != held || !hovering)
@@ -1161,9 +1263,12 @@ namespace EstateEmpire.Game
             foreach (var walker in walkers.Positions)
             {
                 Vector2 p = walker.Value;
-                AddCircle(p, 0.33f, new Color(0.1f, 0.1f, 0.12f));
-                AddCircle(p, 0.26f, career && !owned.Contains(walker.Key)
-                    ? new Color(0.55f, 0.65f, 0.8f) : new Color(1f, 0.55f, 0.35f));
+                float alpha = walkers.Alpha(walker.Key);
+                Color body = career && !owned.Contains(walker.Key)
+                    ? new Color(0.55f, 0.65f, 0.8f) : new Color(1f, 0.55f, 0.35f);
+                body.a = alpha;
+                AddCircle(p, 0.33f, new Color(0.1f, 0.1f, 0.12f, alpha));
+                AddCircle(p, 0.26f, body);
             }
 
             // Highlight what a click here would affect.
@@ -1191,6 +1296,8 @@ namespace EstateEmpire.Game
                 else AddEdge(EdgePicker.Nearest(grid, px, py), Preview);
             }
 
+            if (tool == Tool.Blueprint && (hovering || copyDragging)) DrawBlueprintPreview(px, py);
+
             if (unitDragging && tool == Tool.Apartment)
                 AddRect(Mathf.Min(unitFrom.x, unitTo.x), Mathf.Min(unitFrom.y, unitTo.y),
                     Mathf.Max(unitFrom.x, unitTo.x), Mathf.Max(unitFrom.y, unitTo.y), DragBlue);
@@ -1199,6 +1306,14 @@ namespace EstateEmpire.Game
             mesh.SetVertices(vertices);
             mesh.SetColors(colors);
             mesh.SetTriangles(indices, 0);
+        }
+
+        private void AddStairs(int x, int y)
+        {
+            AddRect(x + 0.05f, y + 0.05f, x + 0.95f, y + 0.95f, new Color(0.45f, 0.45f, 0.48f));
+            for (int step = 0; step < 4; step++)
+                AddRect(x + 0.1f, y + 0.12f + step * 0.22f, x + 0.9f, y + 0.22f + step * 0.22f,
+                    new Color(0.8f, 0.8f, 0.82f));
         }
 
         private void AddCircle(Vector2 centre, float radius, Color color)
@@ -1286,8 +1401,61 @@ namespace EstateEmpire.Game
 
         // How the tenant of an occupied apartment should feel today.
         private int ScoreOf(int id) =>
-            Mathf.Max(0, Happiness.Score(grid, id, tenancy.Tenant(id), complete.Contains(id))
-                - tenancy.RepairPenalty(id));
+            Mathf.Max(0, Happiness.Score(GridOf(id), id, tenancy.Tenant(id), complete.Contains(id), CornerBuilt)
+                - tenancy.RepairPenalty(id)
+                - Disturbed(id).Penalty);
+
+        private Disturbance Disturbed(int id) =>
+            noise.TryGetValue(id, out Disturbance d) ? d : default(Disturbance);
+
+        private void DrawNoise(int id)
+        {
+            Disturbance d = Disturbed(id);
+            if (d.Hours > 0)
+                GUILayout.Label("• Sleep disturbed " + d.Hours + " h a day by " + NameIn(d.Culprit));
+        }
+
+        private string NameIn(int id) =>
+            (tenancy.IsOccupied(id) ? tenancy.Tenant(id).Name : "a neighbour") + " (apartment " + id + ")";
+
+        // Tints every tile by how loud it is at this hour.
+        private void DrawNoiseOverlay()
+        {
+            int hour = (int)GameClock.Hour(dayTimer);
+            int[,] levels = Noise.Map(floors, Noise.Residents(tenancy), hour)[level];
+            for (int x = 0; x < Size; x++)
+                for (int y = 0; y < Size; y++)
+                    if (levels[x, y] > 0)
+                        AddRect(x + 0.05f, y + 0.05f, x + 0.95f, y + 0.95f, NoiseColor(levels[x, y]));
+        }
+
+        private static Color NoiseColor(int loudness) =>
+            loudness <= Noise.LightTolerance ? new Color(0.2f, 0.8f, 0.4f, 0.35f)
+            : loudness <= Noise.Tolerance ? new Color(0.95f, 0.85f, 0.2f, 0.45f)
+            : loudness <= 8 ? new Color(1f, 0.55f, 0.1f, 0.55f)
+            : new Color(0.95f, 0.15f, 0.15f, 0.65f);
+
+        // The switch for the overlay, under the floor buttons, with its key.
+        private static Rect NoiseArea => new Rect(Screen.width - PanelWidth - 150, TopBar + 206, 140, 30);
+        private static Rect LegendArea => new Rect(Screen.width - PanelWidth - 150, TopBar + 240, 140, 84);
+
+        private void DrawNoiseSwitch()
+        {
+            if (GUI.Button(NoiseArea, showNoise ? "Hide noise (N)" : "Show noise (N)")) showNoise = !showNoise;
+            if (!showNoise) return;
+            GUI.Box(LegendArea, GUIContent.none);
+            Color normal = GUI.color;
+            string[] words = { "faint", "everyday", "loud", "very loud" };
+            int[] samples = { 1, Noise.Tolerance, 8, Noise.Loud };
+            for (int i = 0; i < words.Length; i++)
+            {
+                Color c = NoiseColor(samples[i]);
+                GUI.color = new Color(c.r, c.g, c.b, 1f);
+                GUI.Label(new Rect(LegendArea.x, LegendArea.y + 2 + 20 * i, LegendArea.width, 20),
+                    words[i], labelStyle);
+            }
+            GUI.color = normal;
+        }
 
         private void DrawTopBar()
         {
@@ -1324,6 +1492,22 @@ namespace EstateEmpire.Game
                 Calendar.Date(tenancy.Day), labelStyle);
             GUI.Label(new Rect(DateArea.x, DateArea.y + 22, DateArea.width, 20),
                 ((int)GameClock.Hour(dayTimer)).ToString("00") + ":00", labelStyle);
+        }
+
+        private static Rect FloorArea => new Rect(Screen.width - PanelWidth - 150, TopBar + 88, 140, 112);
+
+        // Top floor at the top, as in a lift.
+        private void DrawFloorPicker()
+        {
+            GUILayout.BeginArea(FloorArea, GUI.skin.box);
+            for (int f = floors.Length - 1; f >= 0; f--)
+            {
+                int mine = owned.Count(id => Career.FloorOf(id) == f);
+                string name = (f == level ? "> " : "") + (f == 0 ? "Ground floor" : "Floor " + (f + 1))
+                    + (mine > 0 ? " (" + mine + ")" : "");
+                if (GUILayout.Button(name)) pendingLevel = f;
+            }
+            GUILayout.EndArea();
         }
 
         private void DrawMoneyGain()
@@ -1382,8 +1566,10 @@ namespace EstateEmpire.Game
             GUILayout.BeginArea(new Rect(CardArea.x + 10, CardArea.y + 8, CardArea.width - 20, CardArea.height - 16));
             GUILayout.Label(person.Name + ", " + person.Job);
             GUILayout.Label("\"" + person.Quote + "\"");
-            GUILayout.Label("Apartment " + id + "  ·  stays: " + person.Stay);
-            GUILayout.Label("Asked for: " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : ""));
+            GUILayout.Label("Apartment " + id + "  ·  stays: " + person.Stay + person.SoundTag);
+            DrawNoise(id);
+            GUILayout.Label("Asked for: " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : "")
+                + BringsTag(person));
             GUILayout.Label(RoutineOf(id).ToString());
             GUILayout.Label("Now: " + walkers.Activity(grid, id));
             GUILayout.Label("Happiness: " + tenancy.Mood(id) + " / 100");
@@ -1413,6 +1599,9 @@ namespace EstateEmpire.Game
                 if (GUILayout.Button((i + 1) + " " + names[i]) && stroke == null && zoneStroke == null)
                     tool = (Tool)i;
             }
+            GUI.enabled = tool != Tool.Blueprint;
+            if (GUILayout.Button("8 Blueprint") && stroke == null && zoneStroke == null)
+                tool = Tool.Blueprint;
             GUI.enabled = true;
             GUILayout.EndHorizontal();
 
@@ -1440,6 +1629,7 @@ namespace EstateEmpire.Game
                 {
                     if (GUILayout.Button(Mark((Zone)i == zoneType) + (Zone)i)) zoneType = (Zone)i;
                 }
+            else if (tool == Tool.Blueprint) DrawBlueprintBar();
             else if (tool == Tool.Apartment)
                 GUILayout.Label("Apartment " + apartment + ": click a room to add or remove, drag to make a new one.  N, Tab, Delete");
             else if (tool == Tool.Wall || tool == Tool.Door || tool == Tool.Window)
@@ -1540,8 +1730,8 @@ namespace EstateEmpire.Game
                 DrawGroups();
             }
 
-            if (career && sale && !tenancy.CornerOwned) DrawCornerForSale();
-            if (career && !sale && tenancy.CornerOwned) DrawCornerStatus();
+            if (career && level == 0 && sale && !tenancy.CornerOwned) DrawCornerForSale();
+            if (career && level == 0 && !sale && tenancy.CornerOwned) DrawCornerStatus();
             GUILayout.EndScrollView();
             GUILayout.EndArea();
             afterPanel?.Invoke();
@@ -1730,6 +1920,7 @@ namespace EstateEmpire.Game
             if (occupied)
                 GUILayout.Label("Happiness " + tenancy.Mood(id)
                     + (tenancy.Mood(id) < Tenancy.UnhappyBelow ? "  (may leave!)" : ""));
+            if (occupied) DrawNoise(id);
             if (tenancy.BrokenIn(id).Count > 0) GUILayout.Label("• Something is broken");
             if (occupied)
                 foreach (string hint in Happiness.Hints(grid, id, tenancy.Tenant(id), complete.Contains(id)))
@@ -1752,13 +1943,31 @@ namespace EstateEmpire.Game
             DrawGroup(id);
         }
 
+        // Counted once per applicant and day: the box is drawn many times a second.
+        private readonly Dictionary<(int, string, int), (Disturbance, List<int>)> previews =
+            new Dictionary<(int, string, int), (Disturbance, List<int>)>();
+
+        private (Disturbance, List<int>) PreviewNoise(int id, Person person)
+        {
+            var key = (id, person.Name, tenancy.Day);
+            if (!previews.TryGetValue(key, out var result))
+            {
+                Noise.Preview(floors, tenancy, id, person, out Disturbance suffered, out List<int> woken);
+                previews[key] = result = (suffered, woken);
+            }
+            return result;
+        }
+
+        private static string BringsTag(Person person) => person.Brings is FurnitureType thing
+            ? "  ·  brings: " + Furniture.NameOf(thing) : "";
+
         // The month's applicants. The game waits while this is open.
         private void DrawApplicants()
         {
             int id = applicantsFor;
             if (id == 0 || tenancy.IsOccupied(id)) return;
 
-            const float width = 420f, height = 500f;
+            const float width = 420f, height = 600f;
             var area = new Rect(Mathf.Max(0f, (Screen.width - PanelWidth - width) / 2f),
                 Mathf.Max(TopBar, (Screen.height - height) / 2f), width, height);
             GUI.Box(area, GUIContent.none);
@@ -1770,10 +1979,15 @@ namespace EstateEmpire.Game
             foreach (Person person in tenancy.Applicants(grid, id))
             {
                 GUILayout.BeginVertical(GUI.skin.box);
-                GUILayout.Label(person.Name + ", " + person.Job + "  ·  " + person.Lifestyle);
+                GUILayout.Label(person.Name + ", " + person.Job + "  ·  " + person.Lifestyle + person.SoundTag);
                 GUILayout.Label("\"" + person.Quote + "\"");
                 GUILayout.Label("Offers " + Tenancy.Offer(grid, id, person) + " a month  ·  stays: " + person.Stay);
-                GUILayout.Label("Wants " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : ""));
+                GUILayout.Label("Wants " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : "")
+                    + BringsTag(person));
+                var (suffered, woken) = PreviewNoise(id, person);
+                if (suffered.Hours > 0)
+                    GUILayout.Label("! Would lose " + suffered.Hours + " h sleep to " + NameIn(suffered.Culprit));
+                if (woken.Count > 0) GUILayout.Label("! Would disturb " + NameIn(woken[0]));
                 string why = tenancy.WhyNotAccept(grid, id, person, complete.Contains(id));
                 GUI.enabled = why == null;
                 if (GUILayout.Button(why ?? "Accept " + person.Name)) accepted = person;
@@ -1822,7 +2036,6 @@ namespace EstateEmpire.Game
         private void StartGame(bool asCareer)
         {
             career = asCareer;
-            walkers = new TenantWalkers();
             chatter = new TenantChatter();
             held = null;
             dayTimer = 0f;
@@ -1951,6 +2164,8 @@ namespace EstateEmpire.Game
                 DrawMoneyGain();
             }
             DrawDate();
+            if (career && applicantsFor == 0) DrawFloorPicker(); // the box may overlap it
+            if (applicantsFor == 0) DrawNoiseSwitch();
             if (career && Time.unscaledTime >= messageUntil
                 && grid.Furniture.Any(f => f.Type == FurnitureType.Junk))
                 GUI.Box(new Rect(10, TopBar + 6, Screen.width - PanelWidth - 20, 26),
@@ -1979,7 +2194,7 @@ namespace EstateEmpire.Game
                 GUI.color = normal;
 
                 foreach (Furniture f in grid.Furniture)
-                    DrawLabel(new Vector2(f.X + f.Width / 2f, f.Y + f.Depth / 2f), f.Type.ToString());
+                    DrawLabel(new Vector2(f.X + f.Width / 2f, f.Y + f.Depth / 2f), Furniture.NameOf(f.Type));
                 return;
             }
 

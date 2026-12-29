@@ -85,9 +85,9 @@ namespace EstateEmpire.Tests
             t.NewGroup(1);
             t.SetGroup(2, 1);
             t.SetAutoRepair(1, true);
-            string text = CareerSave.Write(g, t, new[] { 1, 2 });
-            CareerSave.Read(text, out FloorGrid grid, out Tenancy loaded, out var owned);
-            Assert.That(CareerSave.Write(grid, loaded, owned), Is.EqualTo(text));
+            string text = CareerSave.Write(new[] { g, Career.Floor(1), Career.Floor(2) }, t, new[] { 1, 2 });
+            CareerSave.Read(text, out FloorGrid[] floors, out Tenancy loaded, out var owned);
+            Assert.That(CareerSave.Write(floors, loaded, owned), Is.EqualTo(text));
             Assert.That(loaded.IsBroken(1, type), Is.EqualTo(true));
             Assert.That(loaded.Members(1).Count, Is.EqualTo(2));
             Assert.That(loaded.AutoRepairs(2), Is.EqualTo(true));

@@ -15,11 +15,12 @@ namespace EstateEmpire.Core
     ///   c class q,q,q             a room's class and the quarters it covers (since version 2)
     ///   u x y side number         apartment of one quarter (since version 3)
     ///   f type x y rotation       furniture (since version 4)
+    ///   s x y                     stairs (since version 5)
     /// Rooms are not saved; they are detected again from the walls.
     /// </summary>
     public static class FloorPlanFile
     {
-        public const int Version = 4;
+        public const int Version = 5;
         private const int MaxSize = 1000;
 
         public static string Write(FloorGrid grid)
@@ -52,6 +53,9 @@ namespace EstateEmpire.Core
                         if (grid.GetUnit(x, y, (Side)s) != 0)
                             text.Append($"u {x} {y} {(Side)s} {grid.GetUnit(x, y, (Side)s)}\n");
                 }
+
+            foreach (var (x, y) in grid.Stairs)
+                text.Append($"s {x} {y}\n");
 
             foreach (Furniture f in grid.Furniture)
                 text.Append($"f {f.Type} {f.X} {f.Y} {f.Rotation}\n");
@@ -122,6 +126,10 @@ namespace EstateEmpire.Core
                     grid.SetUnit(x, y, Value<Side>(p[3]), Number(p[4], 1, MaxSize));
                     break;
                 }
+                case "s":
+                    Expect(p, 3);
+                    grid.Stairs.Add((Number(p[1], 0, grid.Width - 1), Number(p[2], 0, grid.Height - 1)));
+                    break;
                 case "f":
                 {
                     Expect(p, 5);

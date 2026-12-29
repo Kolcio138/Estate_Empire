@@ -3,7 +3,8 @@ using System.Linq;
 
 namespace EstateEmpire.Core
 {
-    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk, Chair, Bench, Coffee } // Coffee: a coffee machine
+    public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk, Chair, Bench, Coffee, // Coffee: a coffee machine
+        DrumKit, StreamDesk, Speaker, Plants } // these belong to tenants; see Belongings
 
     /// <summary>One placed item. Size is in whole squares; rotation is 0 to 3 quarter turns.</summary>
     public class Furniture
@@ -21,7 +22,8 @@ namespace EstateEmpire.Core
             Rotation = rotation;
         }
 
-        private int BaseWidth => Type == FurnitureType.Sofa || Type == FurnitureType.Bench ? 2 : 1;
+        private int BaseWidth => Type == FurnitureType.Sofa || Type == FurnitureType.Bench
+            || Type == FurnitureType.DrumKit ? 2 : 1;
         private int BaseDepth => Type == FurnitureType.Bed ? 2 : 1;
 
         public int Width => Rotation % 2 == 0 ? BaseWidth : BaseDepth;
@@ -32,6 +34,13 @@ namespace EstateEmpire.Core
             Type == FurnitureType.Fridge || Type == FurnitureType.Shower ? 2f
             : Type == FurnitureType.Stove || Type == FurnitureType.Sofa ? 0.9f
             : 0.6f;
+
+        public static bool IsTenants(FurnitureType type) => type >= FurnitureType.DrumKit;
+
+        public static string NameOf(FurnitureType type) =>
+            type == FurnitureType.DrumKit ? "drum kit"
+            : type == FurnitureType.StreamDesk ? "streaming desk"
+            : type.ToString().ToLower();
 
         public bool Covers(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Depth;
 

@@ -41,12 +41,16 @@ namespace EstateEmpire.Core
         public const int ComfortBonus = 5; // each for a sofa and a table
 
         /// <summary>0 to 100. The rent was agreed, so it no longer matters here.</summary>
-        public static int Score(FloorGrid grid, int id, Person person, bool complete)
+        public static int Score(FloorGrid grid, int id, Person person, bool complete) =>
+            Score(grid, id, person, complete, Career.HasCorner(grid));
+
+        /// <summary>corner is given separately, because the common corner is on the ground floor.</summary>
+        public static int Score(FloorGrid grid, int id, Person person, bool complete, bool corner)
         {
             int score = 70 - (complete ? 0 : 40) - (Meets(grid, id, person) ? 0 : 40)
                 + (Has(grid, id, FurnitureType.Sofa) ? ComfortBonus : 0)
                 + (Has(grid, id, FurnitureType.Table) ? ComfortBonus : 0)
-                + (Career.HasCorner(grid) ? CornerBonus : 0);
+                + (corner ? CornerBonus : 0);
             return Math.Max(0, Math.Min(100, score));
         }
 

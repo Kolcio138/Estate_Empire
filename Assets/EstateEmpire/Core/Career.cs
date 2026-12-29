@@ -11,14 +11,49 @@ namespace EstateEmpire.Core
         public const int PricePerSquareMetre = 100;
         public const int FirstApartment = 4; // inner left, bottom
 
+        public const int Floors = 3;
+        public const int ApartmentsPerFloor = 10;
+
+        /// <summary>0 is the ground floor. Apartments 1 to 10 are there, 11 to 20 above, and so on.</summary>
+        public static int FloorOf(int apartment) => (apartment - 1) / ApartmentsPerFloor;
+
+        // The same two places on every floor.
+        private static readonly (int x, int y)[] StairSquares = { (3, 17), (31, 17) };
+
         /// <summary>What it costs to buy an apartment.</summary>
         public static int Price(FloorGrid g, int id) =>
             (int)Math.Round(Happiness.Area(g, id) * PricePerSquareMetre);
 
-        /// <summary>The career floor. Your apartment is full of junk; the others are lived in.</summary>
+        /// <summary>The whole building, ground floor first.</summary>
+        public static FloorGrid[] AllFloors() =>
+            Enumerable.Range(0, Floors).Select(Floor).ToArray();
+
+        /// <summary>One floor of the building as the game starts.</summary>
+        public static FloorGrid Floor(int level) => level == 0 ? Building() : Upper(level);
+
+        // The same rooms as below, with no front doors and every apartment lived in.
+        private static FloorGrid Upper(int level)
+        {
+            FloorGrid plan = FloorPlanFile.Read(CareerFloor.Plan);
+            string text = string.Join("\n", FloorPlanFile.Write(plan).Split('\n').Select(line =>
+            {
+                string[] p = line.Split(' ');
+                if (p[0] != "u") return line;
+                p[4] = (int.Parse(p[4]) + level * ApartmentsPerFloor).ToString();
+                return string.Join(" ", p);
+            }));
+            FloorGrid g = FloorPlanFile.Read(text);
+            g.Stairs.AddRange(StairSquares);
+            FurnishNeighbours(g);
+            Furnish(g, InnerLayout, false, false); // the place the player starts in downstairs
+            return g;
+        }
+
+        /// <summary>The ground floor. Your apartment is full of junk; the others are lived in.</summary>
         public static FloorGrid Building()
         {
             FloorGrid g = FloorPlanFile.Read(CareerFloor.Plan);
+            g.Stairs.AddRange(StairSquares);
 
             // One front door at each end of the corridor.
             g.SetOpening(new Edge(false, 2, 16), Opening.Door);
@@ -27,7 +62,13 @@ namespace EstateEmpire.Core
             foreach (var (x, y) in new[] { (12, 10), (13, 11), (8, 10), (9, 12), (8, 13), (11, 14), (13, 13) })
                 g.AddFurniture(new Furniture(FurnitureType.Junk, x, y, (x + y) % 4));
 
-            // The floor is symmetrical, so three layouts furnish all neighbours.
+            FurnishNeighbours(g);
+            return g;
+        }
+
+        // The floor is symmetrical, so three layouts furnish all neighbours.
+        private static void FurnishNeighbours(FloorGrid g)
+        {
             Furnish(g, FarLayout, false, false);  // apartment 1
             Furnish(g, FarLayout, false, true);   // 2
             Furnish(g, FarLayout, true, false);   // 6
@@ -37,7 +78,6 @@ namespace EstateEmpire.Core
             Furnish(g, InnerLayout, true, true);  // 8
             Furnish(g, CentreLayout, false, false); // 9
             Furnish(g, CentreLayout, false, true);  // 10
-            return g;
         }
 
         // Toilet, shower, bed, stove, fridge, table and sofa for the lower left apartment of each size.
@@ -166,20 +206,22 @@ namespace EstateEmpire.Core
     /// <summary>A whole career as text: money and tenants, owned apartments, floor plan.</summary>
     public static class CareerSave
     {
-        private const string Header = "EstateEmpireCareer 1";
+        private const string Header = "EstateEmpireCareer 2"; // one plan per floor
+        private const string OneFloorHeader = "EstateEmpireCareer 1";
 
-        public static string Write(FloorGrid grid, Tenancy tenancy, IEnumerable<int> owned) =>
+        public static string Write(FloorGrid[] floors, Tenancy tenancy, IEnumerable<int> owned) =>
             Header + "\n"
             + "owned " + string.Join(",", owned.OrderBy(i => i)) + "\n"
             + string.Join("\n", tenancy.SaveLines()) + "\n"
-            + "plan\n" + FloorPlanFile.Write(grid);
+            + string.Concat(floors.Select(f => "plan\n" + FloorPlanFile.Write(f)));
 
         /// <summary>Throws FormatException if the text is not a valid career save.</summary>
-        public static void Read(string text, out FloorGrid grid, out Tenancy tenancy, out List<int> owned)
+        public static void Read(string text, out FloorGrid[] floors, out Tenancy tenancy, out List<int> owned)
         {
             string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             int plan = Array.IndexOf(lines, "plan");
-            if (plan < 3 || lines[0] != Header || !lines[1].StartsWith("owned "))
+            bool oneFloor = lines.Length > 0 && lines[0] == OneFloorHeader;
+            if (plan < 3 || (lines[0] != Header && !oneFloor) || !lines[1].StartsWith("owned "))
                 throw new FormatException("Not a career save, or made by a different version.");
 
             owned = new List<int>();
@@ -189,9 +231,23 @@ namespace EstateEmpire.Core
                 owned.Add(id);
             }
             tenancy = Tenancy.Load(lines.Skip(2).Take(plan - 2));
-            grid = FloorPlanFile.Read(string.Join("\n", lines.Skip(plan + 1)));
+
+            var starts = Enumerable.Range(0, lines.Length).Where(i => lines[i] == "plan").ToList();
+            if (starts.Count != (oneFloor ? 1 : Career.Floors))
+                throw new FormatException("The save file has the wrong number of floors.");
+            starts.Add(lines.Length);
+            floors = new FloorGrid[Career.Floors];
+            for (int i = 0; i + 1 < starts.Count; i++)
+                floors[i] = FloorPlanFile.Read(string.Join("\n",
+                    lines.Skip(starts[i] + 1).Take(starts[i + 1] - starts[i] - 1)));
+            // A save from when there was one floor: the others start new, and stairs are added.
+            if (oneFloor)
+            {
+                foreach (var square in Career.Floor(0).Stairs) floors[0].Stairs.Add(square);
+                for (int i = 1; i < Career.Floors; i++) floors[i] = Career.Floor(i);
+            }
             // Saves from before the corner was recorded: its furniture shows it was bought.
-            if (Career.HasCorner(grid)) tenancy.CornerOwned = true;
+            if (Career.HasCorner(floors[0])) tenancy.CornerOwned = true;
         }
     }
 }

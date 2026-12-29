@@ -4,6 +4,7 @@ using System.Linq;
 namespace EstateEmpire.Core
 {
     public enum Demand { None, Table, Sofa, SofaAndTable, Space }
+    public enum Sound { Ordinary, Noisy, LightSleeper }
 
     /// <summary>Someone who may rent an apartment. Add people to the list below.</summary>
     public sealed class Person
@@ -16,8 +17,13 @@ namespace EstateEmpire.Core
         public readonly int StayMonths; // 0 means no end date
         public readonly bool Fussy; // breakdowns upset them twice as much
 
+        public readonly Sound Sound; // noisy people pay more; see Noise
+        public readonly int LoudFrom, LoudHours; // noisy people only; -1 means on getting up
+        public readonly FurnitureType? Brings; // their own thing, if any; see Belongings
+
         private Person(string name, string job, Demand demand, int extra, Lifestyle lifestyle,
-            string quote, int stayMonths = 0, bool fussy = false)
+            string quote, int stayMonths = 0, bool fussy = false, Sound sound = Sound.Ordinary,
+            int loudFrom = -1, int loudHours = 1, FurnitureType? brings = null)
         {
             Name = name;
             Job = job;
@@ -27,6 +33,10 @@ namespace EstateEmpire.Core
             Quote = quote;
             StayMonths = stayMonths;
             Fussy = fussy;
+            Sound = sound;
+            LoudFrom = loudFrom;
+            LoudHours = loudHours;
+            Brings = brings;
         }
 
         public const int SpaceWanted = 49; // square metres
@@ -35,11 +45,11 @@ namespace EstateEmpire.Core
         public static IReadOnlyList<Person> All => new[]
         {
             // Easy going: nothing beyond a working home. There must be more of these than apartments.
-            new Person("Marta", "night-shift nurse", Demand.None, 50, Lifestyle.Nighter, "I sleep while everyone else is up."),
+            new Person("Marta", "night-shift nurse", Demand.None, 50, Lifestyle.Nighter, "I sleep while everyone else is up.", sound: Sound.LightSleeper),
             new Person("Kuba", "student", Demand.None, 0, Lifestyle.Normal, "A bed and a fridge. I'm happy."),
             new Person("Ola", "barista", Demand.None, 0, Lifestyle.Normal, "I start early, so I turn in early too."),
             new Person("Piotr", "long-haul driver", Demand.None, 50, Lifestyle.Workaholic, "I'm barely ever home."),
-            new Person("Zofia", "retired teacher", Demand.None, 50, Lifestyle.Unemployed, "Quiet days suit me."),
+            new Person("Zofia", "retired teacher", Demand.None, 50, Lifestyle.Unemployed, "Quiet days suit me.", sound: Sound.LightSleeper),
             new Person("Adam", "courier", Demand.None, 0, Lifestyle.Normal, "As long as the shower runs, we're fine."),
             new Person("Nina", "freelance illustrator", Demand.None, 0, Lifestyle.Unemployed, "I draw on the floor anyway."),
             new Person("Bartek", "bartender", Demand.None, 50, Lifestyle.Nighter, "I get home when the birds wake up."),
@@ -49,16 +59,37 @@ namespace EstateEmpire.Core
 
             new Person("Tomek", "remote programmer", Demand.Table, 150, Lifestyle.Unemployed, "I need a proper table, I basically live at it."),
             new Person("Hania", "baker", Demand.Table, 150, Lifestyle.Nighter, "I need a table to knead on."),
-            new Person("Olek", "accountant", Demand.Table, 250, Lifestyle.Normal, "A table, and things that work. Please.", fussy: true),
-            new Person("Iga", "streamer", Demand.Sofa, 150, Lifestyle.Unemployed, "My sofa time is sacred."),
+            new Person("Olek", "accountant", Demand.Table, 250, Lifestyle.Normal, "A table, and things that work. Please.", fussy: true, sound: Sound.LightSleeper),
+            new Person("Iga", "streamer", Demand.Sofa, 250, Lifestyle.Unemployed, "My sofa time is sacred.", sound: Sound.Noisy, loudFrom: 21, loudHours: 2, brings: FurnitureType.StreamDesk),
             new Person("Franek", "paramedic", Demand.Sofa, 150, Lifestyle.Workaholic, "After a shift I want to collapse on a sofa."),
 
             new Person("Julia", "architect", Demand.SofaAndTable, 350, Lifestyle.Normal, "A home should feel finished.", fussy: true),
-            new Person("Krzysztof", "sales manager", Demand.SofaAndTable, 250, Lifestyle.Workaholic, "I sometimes have clients over."),
+            new Person("Krzysztof", "sales manager", Demand.SofaAndTable, 350, Lifestyle.Workaholic, "I sometimes have clients over.", sound: Sound.Noisy),
             new Person("Agata", "translator", Demand.SofaAndTable, 250, Lifestyle.Unemployed, "Work at the table, read on the sofa."),
 
-            new Person("Wojtek", "drummer", Demand.Space, 150, Lifestyle.Nighter, "The drum kit needs its own corner."),
-            new Person("Dorota", "plant collector", Demand.Space, 150, Lifestyle.Normal, "I own sixty plants. Possibly more."),
+            new Person("Wojtek", "drummer", Demand.Space, 250, Lifestyle.Nighter, "The drum kit needs its own corner.", sound: Sound.Noisy, loudFrom: 5, loudHours: 2, brings: FurnitureType.DrumKit),
+            new Person("Dorota", "plant collector", Demand.Space, 150, Lifestyle.Normal, "I own sixty plants. Possibly more.", brings: FurnitureType.Plants),
+
+            new Person("Kasia", "florist", Demand.None, 50, Lifestyle.Normal, "I'll keep something alive on the windowsill."),
+            new Person("Damian", "security guard", Demand.None, 0, Lifestyle.Nighter, "Days are for sleeping.", sound: Sound.LightSleeper),
+            new Person("Paulina", "intern", Demand.None, 0, Lifestyle.Workaholic, "First job. First flat!"),
+            new Person("Rafal", "plumber", Demand.None, 50, Lifestyle.Normal, "Small leaks don't scare me."),
+            new Person("Weronika", "dancer", Demand.None, 100, Lifestyle.Nighter, "I just need floor to stretch on.", sound: Sound.Noisy, loudFrom: 6, loudHours: 2, brings: FurnitureType.Speaker),
+            new Person("Jan", "pensioner", Demand.None, 50, Lifestyle.Unemployed, "I've had worse landlords.", sound: Sound.LightSleeper),
+            new Person("Monika", "pharmacist", Demand.None, 50, Lifestyle.Normal, "Clean and quiet is enough.", sound: Sound.LightSleeper),
+            new Person("Hubert", "game tester", Demand.None, 0, Lifestyle.Unemployed, "Is the internet any good?"),
+            new Person("Alicja", "chef", Demand.None, 50, Lifestyle.Workaholic, "I cook all day, not at home."),
+            new Person("Patryk", "mechanic", Demand.None, 0, Lifestyle.Normal, "Where do I put my bike?"),
+            new Person("Sylwia", "librarian", Demand.None, 0, Lifestyle.Normal, "Me and three boxes of books."),
+            new Person("Dominik", "radio host", Demand.None, 50, Lifestyle.Nighter, "You may have heard me at 3 a.m."),
+            new Person("Gosia", "cleaner", Demand.None, 0, Lifestyle.Normal, "You'll get it back spotless."),
+            new Person("Sebastian", "pilot", Demand.None, 50, Lifestyle.Workaholic, "Half my nights are elsewhere."),
+            new Person("Karolina", "PhD student", Demand.None, 0, Lifestyle.Unemployed, "My thesis and I need a corner."),
+            new Person("Filip", "street musician", Demand.None, 100, Lifestyle.Unemployed, "Rent comes before strings. Usually.", sound: Sound.Noisy, loudFrom: 19, loudHours: 3, brings: FurnitureType.Speaker),
+            new Person("Natalia", "midwife", Demand.None, 50, Lifestyle.Nighter, "Babies don't keep office hours."),
+            new Person("Leon", "gardener", Demand.None, 0, Lifestyle.Normal, "Nice trees out front."),
+            new Person("Maja", "call centre agent", Demand.None, 0, Lifestyle.Normal, "After talking all day, silence."),
+            new Person("Igor", "night baker", Demand.None, 0, Lifestyle.Nighter, "I leave when you go to bed."),
 
             // Only here for a while, and pay more for it.
             new Person("Elena", "visiting researcher", Demand.Table, 250, Lifestyle.Normal, "My project runs for five months.", stayMonths: 5),
@@ -80,6 +111,10 @@ namespace EstateEmpire.Core
             : Demand == Demand.SofaAndTable ? "a sofa and a table"
             : Demand == Demand.Space ? "at least " + SpaceWanted + " m²"
             : "nothing special";
+
+        /// <summary>A short tag for the interface, empty for most people.</summary>
+        public string SoundTag => Sound == Sound.Noisy ? "  ·  NOISY"
+            : Sound == Sound.LightSleeper ? "  ·  LIGHT SLEEPER" : "";
 
         public string Stay => StayMonths == 0 ? "no end date" : StayMonths + " months";
     }

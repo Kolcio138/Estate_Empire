@@ -138,6 +138,11 @@ namespace EstateEmpire.Core
 
             // Public space: outside, plus corridors reachable from outside through doors.
             var open = new HashSet<int> { Outside };
+            foreach (var (x, y) in grid.Stairs)
+            {
+                int room = map.RoomIndexAt(x, y, Side.North);
+                if (room >= 0 && owners[room].Count == 0) open.Add(room);
+            }
             Spread(open, doors, r => owners[r].Count == 0);
 
             // Start in the rooms that have a door to public space, then walk through own doors.

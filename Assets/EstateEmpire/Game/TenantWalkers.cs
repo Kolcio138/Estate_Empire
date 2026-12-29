@@ -19,7 +19,13 @@ namespace EstateEmpire.Game
             public float Wait;
             public bool Meeting;
             public bool Leaving; // on the way out of the building
+            public float Alpha; // 0 is invisible; rises on arrival, falls on the way out
+            public Vector2 Heading; // direction of the last step, kept while fading away
         }
+
+        // Fading follows the distance walked, so it looks the same at every game speed.
+        private const float FadeSquares = 3f; // walked while appearing or disappearing
+        private const float Approach = 2f; // squares outside the door where arrivals appear
 
         private readonly Dictionary<int, Walker> walkers = new Dictionary<int, Walker>();
 
@@ -91,6 +97,9 @@ namespace EstateEmpire.Game
         public IEnumerable<KeyValuePair<int, Vector2>> Positions =>
             walkers.Select(w => new KeyValuePair<int, Vector2>(w.Key, w.Value.Position));
 
+        /// <summary>How solid this person is drawn, 0 to 1.</summary>
+        public float Alpha(int id) => walkers.TryGetValue(id, out Walker w) ? w.Alpha : 0f;
+
         /// <summary>The apartment of the tenant under this point, or 0 if there is none.</summary>
         public int TenantAt(Vector2 point) => walkers
             .Where(w => (w.Value.Position - point).sqrMagnitude < 0.2f)
@@ -110,13 +119,14 @@ namespace EstateEmpire.Game
             bool walking = w.Path.Count > 0;
             Spot spot = walking ? w.Path.Last() : w.At;
             Furniture item = FurnitureRules.At(grid, spot.X, spot.Y);
-            string place = item == null ? "a spot at home" : "the " + item.Type.ToString().ToLower();
+            string place = item == null ? "a spot at home" : "the " + Furniture.NameOf(item.Type);
             return (walking ? "Walking to " : "At ") + place;
         }
 
         /// <summary>away says whose routine has them out of the building right now.</summary>
         public void Update(FloorGrid grid, RoomMap rooms, ICollection<int> home,
-            System.Func<int, bool> away, float time)
+            System.Func<int, bool> away, float time, System.Func<Spot, bool> exit,
+            bool outdoors)
         {
             foreach (int id in walkers.Keys.Where(k => !home.Contains(k)).ToList())
                 walkers.Remove(id);
@@ -130,38 +140,52 @@ namespace EstateEmpire.Game
                     if (isOut) continue;
                     if (!Goal(grid, id, out Spot first)) continue;
                     // A new tenant arrives from outside, if there is a way in.
-                    List<Spot> way = Walking.Path(grid, id,
-                        s => rooms.RoomIndexAt(s.X, s.Y, s.Side) < 0, first);
+                    List<Spot> way = Walking.Path(grid, id, exit, first);
                     w = walkers[id] = new Walker { At = way != null ? way[0] : first };
                     w.Position = Point(grid, w.At);
                     if (way != null) foreach (Spot s in way) w.Path.Enqueue(s);
+                    // Through a front door, they start a little further out and walk up to it.
+                    if (outdoors && way != null && way.Count > 1)
+                        w.Position += (Point(grid, way[0]) - Point(grid, way[1])).normalized * Approach;
                 }
 
-                if (isOut && !w.Leaving) Leave(grid, rooms, id, w);
+                if (isOut && !w.Leaving) Leave(grid, id, w, exit);
                 else if (!isOut) w.Leaving = false;
 
-                // Gone once outside, or at once if there is no way out.
+                // How far anyone gets this frame.
+                float step = Speed * time;
+
+                // Upstairs they are gone at the stairs; downstairs they walk on past the door.
                 if (w.Leaving && w.Path.Count == 0)
                 {
-                    walkers.Remove(id);
+                    if (outdoors) w.Position += w.Heading * step;
+                    w.Alpha -= step / FadeSquares;
+                    if (!outdoors || w.Alpha <= 0f) walkers.Remove(id);
                     continue;
                 }
 
                 if (w.Path.Count > 0)
                 {
                     // At high game speeds one frame covers several steps of the path.
-                    float reach = Speed * time;
+                    float reach = step;
                     while (reach > 0f && w.Path.Count > 0)
                     {
                         Vector2 target = Point(grid, w.Path.Peek());
                         float distance = Vector2.Distance(w.Position, target);
+                        if (distance > 0.01f) w.Heading = (target - w.Position) / distance;
                         w.Position = Vector2.MoveTowards(w.Position, target, reach);
                         reach -= distance;
                         if (reach >= 0f) w.At = w.Path.Dequeue();
                     }
                     if (w.Path.Count == 0) w.Wait = Rest;
+
+                    w.Alpha = Mathf.Min(1f, w.Alpha + step / FadeSquares);
+                    // Heading for the stairs, they fade as they get near.
+                    if (w.Leaving && !outdoors)
+                        w.Alpha = Mathf.Min(w.Alpha, Remaining(grid, w) / FadeSquares);
                 }
-                else if (!w.Meeting && (w.Wait -= time) <= 0f && Goal(grid, id, out Spot goal))
+                else if ((w.Alpha = Mathf.Min(1f, w.Alpha + step / FadeSquares)) > 0f
+                    && !w.Meeting && (w.Wait -= time) <= 0f && Goal(grid, id, out Spot goal))
                 {
                     Spot here = w.At;
                     List<Spot> way = Walking.Path(grid, id, s => s.Equals(here), goal);
@@ -171,12 +195,25 @@ namespace EstateEmpire.Game
             }
         }
 
-        // The arrival route, walked backwards: through the nearest front door to outside.
-        private static void Leave(FloorGrid grid, RoomMap rooms, int id, Walker w)
+        // Squares still to walk.
+        private static float Remaining(FloorGrid grid, Walker w)
+        {
+            float sum = 0f;
+            Vector2 from = w.Position;
+            foreach (Spot s in w.Path)
+            {
+                sum += Vector2.Distance(from, Point(grid, s));
+                from = Point(grid, s);
+            }
+            return sum;
+        }
+
+        // The arrival route, walked backwards: to the nearest front door, or stairs upstairs.
+        private static void Leave(FloorGrid grid, int id, Walker w, System.Func<Spot, bool> exit)
         {
             w.Leaving = true;
             w.Path.Clear();
-            List<Spot> way = Walking.Path(grid, id, s => rooms.RoomIndexAt(s.X, s.Y, s.Side) < 0, w.At);
+            List<Spot> way = Walking.Path(grid, id, exit, w.At);
             if (way == null) return;
             way.Reverse();
             foreach (Spot s in way) w.Path.Enqueue(s);

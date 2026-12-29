@@ -37,10 +37,11 @@ namespace EstateEmpire.Tests
             Person person = t.Applicants(g, 1)[0];
             Assert.That(t.Accept(g, 1, person, true), Is.EqualTo(true));
             for (int day = 0; day < 9; day++) t.NextDay(id => 60, out _, out _);
-            string text = CareerSave.Write(g, t, new[] { 2, 1 });
+            var floors = new[] { g, Career.Floor(1), Career.Floor(2) };
+            string text = CareerSave.Write(floors, t, new[] { 2, 1 });
 
-            CareerSave.Read(text, out FloorGrid grid, out Tenancy loaded, out var owned);
-            Assert.That(CareerSave.Write(grid, loaded, owned), Is.EqualTo(text));
+            CareerSave.Read(text, out FloorGrid[] read, out Tenancy loaded, out var owned);
+            Assert.That(CareerSave.Write(read, loaded, owned), Is.EqualTo(text));
             Assert.That(loaded.IsOccupied(1), Is.EqualTo(true));
             Assert.That(loaded.Money, Is.EqualTo(t.Money));
             Assert.That(loaded.Tenant(1).Name, Is.EqualTo(person.Name));
@@ -150,7 +151,7 @@ namespace EstateEmpire.Tests
         public void OwningTheCornerIsSaved()
         {
             var t = new Tenancy(Career.StartMoney) { CornerOwned = true };
-            string text = CareerSave.Write(Career.Building(), t, new[] { 4 });
+            string text = CareerSave.Write(Career.AllFloors(), t, new[] { 4 });
             CareerSave.Read(text, out _, out Tenancy loaded, out _);
             Assert.That(loaded.CornerOwned, Is.EqualTo(true));
         }

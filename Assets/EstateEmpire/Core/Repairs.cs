@@ -36,26 +36,42 @@ namespace EstateEmpire.Core
         private static bool Present(FloorGrid grid, int id, FurnitureType type) =>
             grid.Furniture.Any(f => f.Type == type && grid.GetUnit(f.X, f.Y, Side.North) == id);
 
-        /// <summary>Forgets breakdowns of things that are no longer there.</summary>
+        private static bool OnFloor(FloorGrid grid, int id)
+        {
+            for (int x = 0; x < grid.Width; x++)
+                for (int y = 0; y < grid.Height; y++)
+                    if (grid.GetUnit(x, y, Side.North) == id) return true;
+            return false;
+        }
+
+        /// <summary>Forgets breakdowns of things that are no longer there, on this floor only.</summary>
         public void PruneBroken(FloorGrid grid)
         {
-            foreach (var key in broken.Keys.Where(k => !Present(grid, k.id, k.type)).ToList())
+            foreach (var key in broken.Keys
+                .Where(k => OnFloor(grid, k.id) && !Present(grid, k.id, k.type)).ToList())
                 broken.Remove(key);
         }
 
         /// <summary>Call once a day, after NextDay. Ages, breaks and automatically repairs.</summary>
         public void UpdateRepairs(FloorGrid grid, IEnumerable<int> owned,
+            out List<(int id, FurnitureType type)> broke, out List<(int id, FurnitureType type)> repaired) =>
+            UpdateRepairs(_ => grid, owned, out broke, out repaired);
+
+        /// <summary>For several floors: gridOf gives the floor an apartment is on.</summary>
+        public void UpdateRepairs(Func<int, FloorGrid> gridOf, IEnumerable<int> owned,
             out List<(int id, FurnitureType type)> broke, out List<(int id, FurnitureType type)> repaired)
         {
             broke = new List<(int id, FurnitureType type)>();
             repaired = new List<(int id, FurnitureType type)>();
-            PruneBroken(grid);
+            foreach (var key in broken.Keys.ToList())
+                if (!Present(gridOf(key.id), key.id, key.type)) broken.Remove(key);
             foreach (var key in broken.Keys.Where(k => IsOccupied(k.id)).ToList()) broken[key]++;
 
             foreach (int id in owned.OrderBy(i => i).ToList())
             {
                 // One thing at a time in each apartment.
                 if (!IsOccupied(id) || DaysLived(id) <= DaysBeforeBreakdowns || BrokenIn(id).Count > 0) continue;
+                FloorGrid grid = gridOf(id);
                 uint n = Scramble(unchecked((uint)(id * 1000003 + Day)));
                 if (n % BreakOneIn != 0) continue;
                 List<FurnitureType> there = Breakable.Where(t => Present(grid, id, t)).ToList();

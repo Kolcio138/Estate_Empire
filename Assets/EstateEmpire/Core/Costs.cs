@@ -16,6 +16,10 @@ namespace EstateEmpire.Core
             switch (type)
             {
                 case FurnitureType.Junk: return 0; // free to throw out
+                case FurnitureType.DrumKit:
+                case FurnitureType.StreamDesk:
+                case FurnitureType.Speaker:
+                case FurnitureType.Plants: return 0; // the tenant's own
                 case FurnitureType.Bed: return 300;
                 case FurnitureType.Sofa: return 400;
                 case FurnitureType.Table: return 200;

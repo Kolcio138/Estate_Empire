@@ -54,7 +54,7 @@ namespace EstateEmpire.Game
         public string Line(int id) => lines.TryGetValue(id, out string line) ? line : null;
 
         public void Update(FloorGrid grid, Tenancy tenancy, ICollection<int> home,
-            ICollection<int> complete, float time)
+            ICollection<int> complete, float time, System.Func<int, int> keptAwakeBy = null)
         {
             foreach (int id in timers.Keys.Where(k => !home.Contains(k)).ToList())
             {
@@ -72,7 +72,11 @@ namespace EstateEmpire.Game
                     else if (lines.Count >= MostBubbles) left = Random.Range(1f, 3f); // wait for a turn
                     else
                     {
-                        lines[id] = tenancy.IsOccupied(id) ? Pick(grid, tenancy, id, complete.Contains(id))
+                        // Someone kept awake complains about it, by name, half the time.
+                        int noisy = keptAwakeBy == null ? 0 : keptAwakeBy(id);
+                        lines[id] = noisy != 0 && Random.value < 0.5f
+                                ? tenancy.Tenant(noisy).Name + " again! I can't sleep."
+                            : tenancy.IsOccupied(id) ? Pick(grid, tenancy, id, complete.Contains(id))
                             : Any(Random.value < 0.5f ? Random_ : Neighbourly);
                         left = Showing;
                     }

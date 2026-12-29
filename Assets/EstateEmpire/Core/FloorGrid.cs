@@ -42,6 +42,9 @@ namespace EstateEmpire.Core
         public void AddFurniture(Furniture item) => furniture.Add(item);
         public void RemoveFurniture(Furniture item) => furniture.Remove(item);
 
+        /// <summary>Squares with stairs. People can reach the outside from a corridor that has one.</summary>
+        public List<(int x, int y)> Stairs { get; } = new List<(int x, int y)>();
+
         public RoomClasses Classes { get; }
 
         public FloorGrid(int width, int height)

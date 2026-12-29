@@ -118,6 +118,19 @@ namespace EstateEmpire.Core
             return list;
         }
 
+        /// <summary>Cafés asking for this unit this month.</summary>
+        public List<Person> BusinessApplicants(int id)
+        {
+            int month = Calendar.MonthIndex(Day);
+            return Enumerable.Range(0, Person.Businesses.Count)
+                .OrderBy(i => Scramble(Scramble(unchecked((uint)(id * 7919 + month * 104729))) + (uint)i))
+                .Select(i => Person.Businesses[i])
+                .Where(p => !tenants.Values.Contains(p))
+                .Take(ApplicantsShown).ToList();
+        }
+
+        public bool IsBusiness(int id) => Tenant(id)?.IsBusiness == true;
+
         /// <summary>The monthly rent this person offers for this apartment.</summary>
         public static int Offer(FloorGrid grid, int id, Person person) =>
             (Happiness.BaseRent(grid, id) + person.Extra) / RentStep * RentStep;
@@ -125,7 +138,7 @@ namespace EstateEmpire.Core
         /// <summary>Why this person cannot move in now, or null if they can.</summary>
         public string WhyNotAccept(FloorGrid grid, int id, Person person, bool complete) =>
             IsOccupied(id) ? "Someone lives there"
-            : !complete ? "Finish the apartment first"
+            : !complete ? (person.IsBusiness ? "Finish the café first" : "Finish the apartment first")
             : BrokenIn(id).Count > 0 ? "Repair what is broken first"
             : !Happiness.Meets(grid, id, person) ? "Needs " + person.Wants
             : person.Brings is FurnitureType thing && Belongings.FindSpot(grid, id, thing) == null
@@ -135,7 +148,7 @@ namespace EstateEmpire.Core
         /// <summary>Lets the apartment to an applicant. Rent is paid from the next day.</summary>
         public bool Accept(FloorGrid grid, int id, Person person, bool complete)
         {
-            if (WhyNotAccept(grid, id, person, complete) != null || !Applicants(grid, id).Contains(person))
+            if (WhyNotAccept(grid, id, person, complete) != null || !(person.IsBusiness ? BusinessApplicants(id) : Applicants(grid, id)).Contains(person))
                 return false;
             Restore(id, person, Offer(grid, id, person), 0, Happiness.Score(grid, id, person, complete), 0, 0);
             if (person.Brings is FurnitureType thing)

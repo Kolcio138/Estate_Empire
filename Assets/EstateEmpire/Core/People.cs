@@ -21,9 +21,14 @@ namespace EstateEmpire.Core
         public readonly int LoudFrom, LoudHours; // noisy people only; -1 means on getting up
         public readonly FurnitureType? Brings; // their own thing, if any; see Belongings
 
+        public readonly int OpenFrom, CloseAt, Workers; // businesses only
+        public bool IsBusiness => Workers > 0;
+        public string Hours => OpenFrom.ToString("00") + ":00 to " + CloseAt.ToString("00") + ":00";
+
         private Person(string name, string job, Demand demand, int extra, Lifestyle lifestyle,
             string quote, int stayMonths = 0, bool fussy = false, Sound sound = Sound.Ordinary,
-            int loudFrom = -1, int loudHours = 1, FurnitureType? brings = null)
+            int loudFrom = -1, int loudHours = 1, FurnitureType? brings = null,
+            int openFrom = 0, int closeAt = 0, int workers = 0)
         {
             Name = name;
             Job = job;
@@ -37,9 +42,28 @@ namespace EstateEmpire.Core
             LoudFrom = loudFrom;
             LoudHours = loudHours;
             Brings = brings;
+            OpenFrom = openFrom;
+            CloseAt = closeAt;
+            Workers = workers;
         }
 
         public const int SpaceWanted = 49; // square metres
+
+        private static Person Cafe(string name, string kind, int extra, int from, int to,
+            int workers, string quote) =>
+            new Person(name, kind, Demand.None, extra, Lifestyle.Normal, quote,
+                openFrom: from, closeAt: to, workers: workers);
+
+        // Businesses that may lease a unit as a café.
+        public static IReadOnlyList<Person> Businesses => new[]
+        {
+            Cafe("Ziarnko", "espresso bar", 500, 7, 15, 2, "Small counter, strong coffee."),
+            Cafe("Poranek", "bakery café", 600, 6, 14, 3, "Fresh rolls before the trams run."),
+            Cafe("Przystanek", "all-day café", 800, 8, 20, 4, "There is always someone at a table."),
+            Cafe("Sowa", "late café", 750, 14, 23, 3, "We open when others wind down."),
+            Cafe("Kostka", "board game café", 650, 12, 22, 2, "Dice on every table."),
+            Cafe("Szpilka", "study café", 350, 9, 18, 1, "Laptops and low voices."),
+        };
 
         // Built anew on each request, so nothing is kept between presses of Play.
         public static IReadOnlyList<Person> All => new[]
@@ -104,7 +128,7 @@ namespace EstateEmpire.Core
             ? ReferenceEquals(b, null) : a.Equals(b);
         public static bool operator !=(Person a, Person b) => !(a == b);
 
-        public static Person Find(string name) => All.FirstOrDefault(p => p.Name == name);
+        public static Person Find(string name) => All.Concat(Businesses).FirstOrDefault(p => p.Name == name);
 
         public string Wants => Demand == Demand.Table ? "a table"
             : Demand == Demand.Sofa ? "a sofa"

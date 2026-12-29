@@ -23,6 +23,10 @@ namespace EstateEmpire.Game
             "Lovely day, isn't it?", "Did someone move in next door?", "The pipes are noisy tonight.",
             "I should call my mum.", "Who left junk in the hall?"
         };
+        private static readonly string[] Barista =
+        {
+            "One flat white!", "We're out of oat milk.", "Next, please!", "Lovely regulars here."
+        };
         private const int MostBubbles = 2;
         private static readonly string[][] Conversations =
         {
@@ -88,6 +92,7 @@ namespace EstateEmpire.Game
         // Half the time about their home, otherwise anything.
         private static string Pick(FloorGrid grid, Tenancy tenancy, int id, bool complete)
         {
+            if (tenancy.IsBusiness(id)) return Any(Barista);
             if (Random.value < 0.5f) return Any(Random_);
 
             var about = new List<string>();
@@ -99,6 +104,8 @@ namespace EstateEmpire.Game
             {
                 if (hint == "A sofa would help") about.Add("I wish I had a sofa.");
                 else if (hint == "A table would help") about.Add("Eating on the floor again...");
+                else if (hint == "A TV would help") about.Add("The evenings drag without a TV.");
+                else if (hint == "The TV needs a seat in front of it") about.Add("Am I meant to watch standing up?");
                 else about.Add("Something's missing here!");
             }
             return about.Count > 0 ? Any(about) : Any(Random_);

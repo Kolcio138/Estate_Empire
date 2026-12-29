@@ -92,8 +92,11 @@ namespace EstateEmpire.Core
             }
         }
 
+        public const int CafeTables = 2, CafeChairs = 2;
+
         /// <summary>What is missing. An empty list means the apartment is complete.</summary>
-        public static List<string> Problems(FloorGrid grid, RoomMap map, int id)
+        public static List<string> Problems(FloorGrid grid, RoomMap map, int id,
+            bool cafe = false)
         {
             var problems = new List<string>();
             var owners = new List<List<int>>();
@@ -110,7 +113,22 @@ namespace EstateEmpire.Core
             foreach (int other in mine.SelectMany(r => owners[r]).Where(o => o != id).Distinct())
                 problems.Add("Shares a room with apartment " + other);
 
-            foreach (RoomClass needed in new[] { RoomClass.Bedroom, RoomClass.Bathroom, RoomClass.Kitchen })
+            RoomClass[] rooms = cafe ? new[] { RoomClass.Bathroom }
+                : new[] { RoomClass.Bedroom, RoomClass.Bathroom, RoomClass.Kitchen };
+            if (cafe)
+            {
+                void Need(FurnitureType type, int count, string words)
+                {
+                    if (grid.Furniture.Count(f => f.Type == type
+                            && mine.Contains(map.RoomIndexAt(f.X, f.Y, Side.North))) < count)
+                        problems.Add(words);
+                }
+                Need(FurnitureType.Counter, 1, "Needs a counter");
+                Need(FurnitureType.Table, CafeTables, "Needs " + CafeTables + " tables");
+                Need(FurnitureType.Chair, CafeChairs, "Needs " + CafeChairs + " chairs");
+            }
+
+            foreach (RoomClass needed in rooms)
             {
                 List<int> classed = mine.Where(r => grid.Classes.Get(map, r) == needed).ToList();
                 if (classed.Count == 0)
@@ -120,7 +138,9 @@ namespace EstateEmpire.Core
                 }
 
                 // One properly furnished room of each kind is enough.
+                // A café's bathroom needs no shower.
                 List<FurnitureType> Missing(int room) => Furniture.RequiredFor(needed)
+                    .Where(type => !cafe || type != FurnitureType.Shower)
                     .Where(type => !grid.Furniture.Any(f =>
                         f.Type == type && map.RoomIndexAt(f.X, f.Y, Side.North) == room))
                     .ToList();

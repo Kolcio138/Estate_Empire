@@ -58,7 +58,8 @@ namespace EstateEmpire.Core
     public static class Noise
     {
         public const int StepLoss = 1, WallLoss = 4, DoorLoss = 2, FloorLoss = 6;
-        public const int Cooking = 4, Water = 6, Television = 6, Loud = 16;
+        public const int Cooking = 4, Water = 6, TvLevel = 6, Loud = 16;
+        public const int CounterBase = 8, Customers = 7; // a counter adds one per worker
         public const int Tolerance = 4, LightTolerance = 1; // the most a sleeper ignores
         public const int PenaltyPerHour = 15, MaxPenalty = 45;
         private const int SleepWhenHome = 23; // for people with no job to get up for
@@ -71,7 +72,9 @@ namespace EstateEmpire.Core
                 tenancy.Day - tenancy.DaysLived(id))).ToList();
 
         public static Resident Living(int id, Person person, int movedInDay) =>
-            new Resident(id, person, Routine.Of(person.Lifestyle, id, movedInDay));
+            new Resident(id, person, person.IsBusiness
+                ? Routine.Business(person.OpenFrom, person.CloseAt)
+                : Routine.Of(person.Lifestyle, id, movedInDay));
 
         // ---- Daily life ----
 
@@ -96,6 +99,10 @@ namespace EstateEmpire.Core
         public static bool Asleep(Routine r, int hour) =>
             !Away(r, hour) && Within(hour, SleepStart(r), SleepHours(r));
 
+        /// <summary>The two hours before bed, when a TV is on.</summary>
+        public static bool EveningAtHome(Routine r, int hour) =>
+            Within(hour, (SleepStart(r) + 22) % 24, 2) && !Away(r, hour) && !Asleep(r, hour);
+
         /// <summary>Whether a noisy person is in one of their loud hours.</summary>
         public static bool BeingLoud(Resident who, int hour)
         {
@@ -111,7 +118,7 @@ namespace EstateEmpire.Core
         {
             var list = new List<NoiseSource>();
             Routine r = who.Routine;
-            if (Away(r, hour) || Asleep(r, hour)) return list;
+            if (Away(r, hour) || !who.Person.IsBusiness && Asleep(r, hour)) return list;
 
             int floor = floors.Length > 1 ? Career.FloorOf(who.Id) : 0;
             FloorGrid grid = floors[floor];
@@ -124,6 +131,15 @@ namespace EstateEmpire.Core
                 if (item != null) list.Add(new NoiseSource(floor, item.X, item.Y, level, who.Id));
             }
 
+            // An open café: the counter, and people talking at each table.
+            if (who.Person.IsBusiness)
+            {
+                Use(FurnitureType.Counter, CounterBase + who.Person.Workers);
+                foreach (Furniture table in mine.Where(f => f.Type == FurnitureType.Table))
+                    list.Add(new NoiseSource(floor, table.X, table.Y, Customers, who.Id));
+                return list;
+            }
+
             int up = (SleepStart(r) + SleepHours(r)) % 24;
             int home = (int)(r.LeaveHour + r.HoursAway) % 24;
             if (hour == up)
@@ -133,7 +149,9 @@ namespace EstateEmpire.Core
             }
             if (hour == (up + 1) % 24 || (r.HoursAway > 0f && hour == home))
                 Use(FurnitureType.Stove, Cooking);
-            if (Within(hour, (SleepStart(r) + 22) % 24, 2)) Use(FurnitureType.Sofa, Television);
+            if (EveningAtHome(r, hour)
+                && Television.Watching(grid, who.Id, out Furniture tv, out _))
+                list.Add(new NoiseSource(floor, tv.X, tv.Y, TvLevel, who.Id));
 
             if (BeingLoud(who, hour))
             {
@@ -143,6 +161,31 @@ namespace EstateEmpire.Core
                     ?? mine.FirstOrDefault(f => f.Type == FurnitureType.Table)
                     ?? mine.FirstOrDefault(f => f.Type == FurnitureType.Bed);
                 if (spot != null) list.Add(new NoiseSource(floor, spot.X, spot.Y, Loud, who.Id));
+            }
+            return list;
+        }
+
+        /// <summary>All the noise of one hour: residents at home, and any visits going on.</summary>
+        public static List<NoiseSource> At(FloorGrid[] floors, IEnumerable<Resident> residents,
+            int hour, List<Visit> visits = null)
+        {
+            var list = new List<NoiseSource>();
+            var tenants = new HashSet<int>();
+            foreach (Resident r in residents)
+            {
+                tenants.Add(r.Id);
+                // Out visiting, their own home is quiet.
+                if (visits == null || !visits.Any(v => v.Guest == r.Id && v.At(hour)))
+                    list.AddRange(SourcesOf(floors, r, hour));
+            }
+            if (visits == null) return list;
+            foreach (Visit v in visits)
+            {
+                if (!v.At(hour) || !tenants.Contains(v.Guest) && !tenants.Contains(v.Host)) continue;
+                int floor = floors.Length > 1 ? Career.FloorOf(v.Host) : 0;
+                Furniture seat = Visits.Seat(floors[floor], v.Host);
+                if (seat != null)
+                    list.Add(new NoiseSource(floor, seat.X, seat.Y, Visits.Chatting, v.Host));
             }
             return list;
         }
@@ -201,13 +244,14 @@ namespace EstateEmpire.Core
         }
 
         /// <summary>The level on every tile at this hour, from all residents.</summary>
-        public static int[][,] Map(FloorGrid[] floors, IEnumerable<Resident> residents, int hour) =>
-            Spread(floors, residents.SelectMany(r => SourcesOf(floors, r, hour)));
+        public static int[][,] Map(FloorGrid[] floors, IEnumerable<Resident> residents, int hour,
+            List<Visit> visits = null) => Spread(floors, At(floors, residents, hour, visits));
 
         // ---- Sleep ----
 
         /// <summary>For each resident: the hours a day other people's noise disturbs their sleep.</summary>
-        public static Dictionary<int, Disturbance> Evaluate(FloorGrid[] floors, List<Resident> residents)
+        public static Dictionary<int, Disturbance> Evaluate(FloorGrid[] floors, List<Resident> residents,
+            List<Visit> visits = null)
         {
             var cache = new Dictionary<(int, int, int, int), int[][,]>();
             int[][,] From(NoiseSource s)
@@ -218,7 +262,7 @@ namespace EstateEmpire.Core
             }
 
             var hourly = Enumerable.Range(0, 24)
-                .Select(h => residents.SelectMany(r => SourcesOf(floors, r, h)).ToList()).ToList();
+                .Select(h => At(floors, residents, h, visits)).ToList();
 
             var result = new Dictionary<int, Disturbance>();
             foreach (Resident who in residents)
@@ -230,7 +274,7 @@ namespace EstateEmpire.Core
 
                 var blame = new Dictionary<int, int>();
                 int hours = 0;
-                for (int h = 0; h < 24 && beds.Count > 0; h++)
+                for (int h = 0; h < 24 && beds.Count > 0 && !who.Person.IsBusiness; h++)
                 {
                     if (!Asleep(who.Routine, h)) continue;
                     // With more than one bed, they take the quietest.

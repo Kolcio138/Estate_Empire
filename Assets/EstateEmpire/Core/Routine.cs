@@ -43,6 +43,10 @@ namespace EstateEmpire.Core
             }
         }
 
+        /// <summary>A business is "away" whenever it is closed.</summary>
+        public static Routine Business(int openFrom, int closeAt) =>
+            new Routine(Lifestyle.Normal, closeAt % 24, 24 - (closeAt - openFrom));
+
         public bool IsAway(float hour) => (hour - LeaveHour + 24f) % 24f < HoursAway;
 
         public override string ToString() => HoursAway <= 0f

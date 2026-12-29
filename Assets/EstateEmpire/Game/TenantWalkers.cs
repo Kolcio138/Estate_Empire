@@ -5,6 +5,14 @@ using UnityEngine;
 
 namespace EstateEmpire.Game
 {
+    /// <summary>Somewhere a resident should be just now, such as in front of the TV.</summary>
+    public struct Post
+    {
+        public Spot Spot;
+        public int Unit; // the apartment the spot is in
+        public string Doing;
+    }
+
     /// <summary>Where each tenant is. Only for show: rent does not depend on it.</summary>
     public class TenantWalkers
     {
@@ -18,6 +26,7 @@ namespace EstateEmpire.Game
             public readonly Queue<Spot> Path = new Queue<Spot>();
             public float Wait;
             public bool Meeting;
+            public Post? Post;
             public bool Leaving; // on the way out of the building
             public float Alpha; // 0 is invisible; rises on arrival, falls on the way out
             public Vector2 Heading; // direction of the last step, kept while fading away
@@ -63,7 +72,8 @@ namespace EstateEmpire.Game
 
             if ((untilMeeting -= time) > 0f) return;
             var spots = Career.MeetingSpots(grid);
-            var idle = walkers.Where(w => w.Value.Path.Count == 0 && !w.Value.Leaving).Select(w => w.Key)
+            var idle = walkers.Where(w => w.Value.Path.Count == 0 && !w.Value.Leaving
+                    && w.Value.Post == null).Select(w => w.Key)
                 .OrderBy(_ => Random.value).ToList();
             if (spots.Count < 2 || idle.Count < 2) return;
 
@@ -113,9 +123,14 @@ namespace EstateEmpire.Game
             return found;
         }
 
+        /// <summary>True once someone has reached the place they were heading for.</summary>
+        public bool Arrived(int id) => walkers.TryGetValue(id, out Walker w)
+            && w.Post != null && w.Path.Count == 0 && w.At.Equals(w.Post.Value.Spot);
+
         public string Activity(FloorGrid grid, int id)
         {
             if (!walkers.TryGetValue(id, out Walker w)) return "Away";
+            if (Arrived(id)) return w.Post.Value.Doing;
             bool walking = w.Path.Count > 0;
             Spot spot = walking ? w.Path.Last() : w.At;
             Furniture item = FurnitureRules.At(grid, spot.X, spot.Y);
@@ -126,7 +141,7 @@ namespace EstateEmpire.Game
         /// <summary>away says whose routine has them out of the building right now.</summary>
         public void Update(FloorGrid grid, RoomMap rooms, ICollection<int> home,
             System.Func<int, bool> away, float time, System.Func<Spot, bool> exit,
-            bool outdoors)
+            bool outdoors, System.Func<int, Post?> post)
         {
             foreach (int id in walkers.Keys.Where(k => !home.Contains(k)).ToList())
                 walkers.Remove(id);
@@ -148,6 +163,8 @@ namespace EstateEmpire.Game
                     if (outdoors && way != null && way.Count > 1)
                         w.Position += (Point(grid, way[0]) - Point(grid, way[1])).normalized * Approach;
                 }
+
+                w.Post = isOut || w.Meeting ? null : post(id);
 
                 if (isOut && !w.Leaving) Leave(grid, id, w, exit);
                 else if (!isOut) w.Leaving = false;
@@ -184,15 +201,27 @@ namespace EstateEmpire.Game
                     if (w.Leaving && !outdoors)
                         w.Alpha = Mathf.Min(w.Alpha, Remaining(grid, w) / FadeSquares);
                 }
-                else if ((w.Alpha = Mathf.Min(1f, w.Alpha + step / FadeSquares)) > 0f
-                    && !w.Meeting && (w.Wait -= time) <= 0f && Goal(grid, id, out Spot goal))
+                else if ((w.Alpha = Mathf.Min(1f, w.Alpha + step / FadeSquares)) > 0f && !w.Meeting)
                 {
                     Spot here = w.At;
-                    List<Spot> way = Walking.Path(grid, id, s => s.Equals(here), goal);
-                    if (way != null) foreach (Spot s in way) w.Path.Enqueue(s);
-                    else w.Wait = Rest;
+                    int inside = grid.GetUnit(here.X, here.Y, here.Side); // maybe a neighbour's
+                    if (w.Post is Post p)
+                    {
+                        if (!here.Equals(p.Spot) && (w.Wait -= time) <= 0f) Walk(grid, id, w, p.Spot, p.Unit, inside);
+                    }
+                    else if (((w.Wait -= time) <= 0f || inside != id && inside != 0)
+                        && Goal(grid, id, out Spot goal))
+                        Walk(grid, id, w, goal, inside, 0);
                 }
             }
+        }
+
+        private static void Walk(FloorGrid grid, int id, Walker w, Spot goal, int also, int andAlso)
+        {
+            Spot here = w.At;
+            List<Spot> way = Walking.Path(grid, id, s => s.Equals(here), goal, also, andAlso);
+            if (way != null) foreach (Spot s in way) w.Path.Enqueue(s);
+            else w.Wait = Rest;
         }
 
         // Squares still to walk.
@@ -213,7 +242,8 @@ namespace EstateEmpire.Game
         {
             w.Leaving = true;
             w.Path.Clear();
-            List<Spot> way = Walking.Path(grid, id, exit, w.At);
+            List<Spot> way = Walking.Path(grid, id, exit, w.At,
+                grid.GetUnit(w.At.X, w.At.Y, w.At.Side));
             if (way == null) return;
             way.Reverse();
             foreach (Spot s in way) w.Path.Enqueue(s);

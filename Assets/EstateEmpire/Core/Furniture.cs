@@ -4,7 +4,8 @@ using System.Linq;
 namespace EstateEmpire.Core
 {
     public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk, Chair, Bench, Coffee, // Coffee: a coffee machine
-        DrumKit, StreamDesk, Speaker, Plants } // these belong to tenants; see Belongings
+        DrumKit, StreamDesk, Speaker, Plants, // these belong to tenants; see Belongings
+        TV, Counter } // new kinds go at the end; the counter is for cafés
 
     /// <summary>One placed item. Size is in whole squares; rotation is 0 to 3 quarter turns.</summary>
     public class Furniture
@@ -23,7 +24,7 @@ namespace EstateEmpire.Core
         }
 
         private int BaseWidth => Type == FurnitureType.Sofa || Type == FurnitureType.Bench
-            || Type == FurnitureType.DrumKit ? 2 : 1;
+            || Type == FurnitureType.DrumKit || Type == FurnitureType.Counter ? 2 : 1;
         private int BaseDepth => Type == FurnitureType.Bed ? 2 : 1;
 
         public int Width => Rotation % 2 == 0 ? BaseWidth : BaseDepth;
@@ -32,15 +33,42 @@ namespace EstateEmpire.Core
         /// <summary>Height in metres, for the later 3D view.</summary>
         public float Height =>
             Type == FurnitureType.Fridge || Type == FurnitureType.Shower ? 2f
-            : Type == FurnitureType.Stove || Type == FurnitureType.Sofa ? 0.9f
+            : Type == FurnitureType.Stove || Type == FurnitureType.Sofa
+                || Type == FurnitureType.TV ? 0.9f
             : 0.6f;
 
-        public static bool IsTenants(FurnitureType type) => type >= FurnitureType.DrumKit;
+        public static bool IsTenants(FurnitureType type) => type >= FurnitureType.DrumKit && type <= FurnitureType.Plants;
 
         public static string NameOf(FurnitureType type) =>
             type == FurnitureType.DrumKit ? "drum kit"
             : type == FurnitureType.StreamDesk ? "streaming desk"
+            : type == FurnitureType.TV ? "TV"
             : type.ToString().ToLower();
+
+        /// <summary>Shown when the mouse rests on an item. Lines are broken by hand.</summary>
+        public static string DescriptionOf(FurnitureType type)
+        {
+            switch (type)
+            {
+                case FurnitureType.Bed: return "A bedroom needs one.\nSleep is judged here.";
+                case FurnitureType.Sofa: return "A silent seat for TV and guests.\n+5 happiness.";
+                case FurnitureType.Table: return "Somewhere to eat or work.\n+5 happiness.";
+                case FurnitureType.Chair: return "A seat for a table, TV or guest.";
+                case FurnitureType.Bench: return "A two-person seat,\nhandy for the common corner.";
+                case FurnitureType.Coffee: return "A coffee machine.\nQuiet noise in the morning.";
+                case FurnitureType.Toilet: return "A bathroom needs one.\nCan break.";
+                case FurnitureType.Shower: return "A bathroom needs one.\nSome noise; can break.";
+                case FurnitureType.Stove: return "A kitchen needs one.\nQuiet noise; can break.";
+                case FurnitureType.Fridge: return "A kitchen needs one.\nSilent; can break.";
+                case FurnitureType.Counter: return "A café needs one.\nNoisy while it is open.";
+                case FurnitureType.Junk: return "Rubbish. Free to throw out.";
+                case FurnitureType.TV: return "+5 happiness with a seat in front.\nHeard in the evenings.";
+                case FurnitureType.DrumKit: return "Very loud when played.";
+                case FurnitureType.StreamDesk: return "Very loud while streaming.";
+                case FurnitureType.Speaker: return "Very loud when in use.";
+                default: return "A tenant's plants. Silent.";
+            }
+        }
 
         public bool Covers(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Depth;
 
@@ -103,14 +131,15 @@ namespace EstateEmpire.Core
         /// False if an edit takes furniture out of an occupied apartment, or leaves it
         /// incomplete. Moving things inside the apartment and adding more is fine.
         /// </summary>
-        public static bool TenantKeepsFurniture(FloorGrid before, FloorGrid after, RoomMap map, int id)
+        public static bool TenantKeepsFurniture(FloorGrid before, FloorGrid after, RoomMap map, int id,
+            bool cafe = false)
         {
             int Count(FloorGrid g, FurnitureType type) =>
                 g.Furniture.Count(f => f.Type == type && g.GetUnit(f.X, f.Y, Side.North) == id);
 
             return before.Furniture.Where(f => f.Type != FurnitureType.Junk)
                     .All(f => Count(after, f.Type) >= Count(before, f.Type))
-                && Apartments.Problems(after, map, id).Count == 0;
+                && Apartments.Problems(after, map, id, cafe).Count == 0;
         }
 
         /// <summary>True if a door in this wall piece would open into furniture.</summary>

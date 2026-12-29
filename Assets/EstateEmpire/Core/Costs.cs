@@ -21,6 +21,8 @@ namespace EstateEmpire.Core
                 case FurnitureType.Speaker:
                 case FurnitureType.Plants: return 0; // the tenant's own
                 case FurnitureType.Bed: return 300;
+                case FurnitureType.TV: return 350;
+                case FurnitureType.Counter: return 500;
                 case FurnitureType.Sofa: return 400;
                 case FurnitureType.Table: return 200;
                 case FurnitureType.Chair: return 80;

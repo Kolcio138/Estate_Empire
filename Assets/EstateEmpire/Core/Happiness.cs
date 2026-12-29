@@ -38,7 +38,7 @@ namespace EstateEmpire.Core
         }
 
         public const int CornerBonus = 5; // for having somewhere to meet
-        public const int ComfortBonus = 5; // each for a sofa and a table
+        public const int ComfortBonus = 5; // each for a sofa, a table and a TV with a seat
 
         /// <summary>0 to 100. The rent was agreed, so it no longer matters here.</summary>
         public static int Score(FloorGrid grid, int id, Person person, bool complete) =>
@@ -47,9 +47,13 @@ namespace EstateEmpire.Core
         /// <summary>corner is given separately, because the common corner is on the ground floor.</summary>
         public static int Score(FloorGrid grid, int id, Person person, bool complete, bool corner)
         {
+            // A business only cares that its premises work.
+            if (person.IsBusiness) return complete ? 80 : 30;
+
             int score = 70 - (complete ? 0 : 40) - (Meets(grid, id, person) ? 0 : 40)
                 + (Has(grid, id, FurnitureType.Sofa) ? ComfortBonus : 0)
                 + (Has(grid, id, FurnitureType.Table) ? ComfortBonus : 0)
+                + (Television.Watching(grid, id, out _, out _) ? ComfortBonus : 0)
                 + (corner ? CornerBonus : 0);
             return Math.Max(0, Math.Min(100, score));
         }
@@ -58,9 +62,13 @@ namespace EstateEmpire.Core
         {
             var hints = new List<string>();
             if (!complete) hints.Add("Something essential is missing");
+            if (person.IsBusiness) return hints;
             if (!Meets(grid, id, person)) hints.Add("Wants " + person.Wants);
             if (!Has(grid, id, FurnitureType.Sofa)) hints.Add("A sofa would help");
             if (!Has(grid, id, FurnitureType.Table)) hints.Add("A table would help");
+            if (!Television.Watching(grid, id, out _, out _))
+                hints.Add(Has(grid, id, FurnitureType.TV)
+                    ? "The TV needs a seat in front of it" : "A TV would help");
             return hints;
         }
     }

@@ -22,9 +22,10 @@ namespace EstateEmpire.Core
     {
         /// <summary>
         /// Walks from the nearest quarter matching isStart to the goal, staying in this
-        /// apartment and public space. Null if there is no way.
+        /// apartment (and any others named) and public space. Null if there is no way.
         /// </summary>
-        public static List<Spot> Path(FloorGrid grid, int unit, Func<Spot, bool> isStart, Spot goal)
+        public static List<Spot> Path(FloorGrid grid, int unit, Func<Spot, bool> isStart, Spot goal,
+            int also = 0, int andAlso = 0)
         {
             // Searches backwards from the goal, so following "next" leads there.
             var next = new Dictionary<Spot, Spot> { [goal] = goal };
@@ -44,7 +45,8 @@ namespace EstateEmpire.Core
                 foreach (Spot n in Neighbours(grid, s))
                 {
                     int owner = grid.GetUnit(n.X, n.Y, n.Side);
-                    if ((owner != 0 && owner != unit) || next.ContainsKey(n)) continue;
+                    if ((owner != 0 && owner != unit && owner != also && owner != andAlso)
+                        || next.ContainsKey(n)) continue;
                     next[n] = s;
                     open.Enqueue(n);
                 }

@@ -3,7 +3,7 @@ using System.Linq;
 
 namespace EstateEmpire.Core
 {
-    public enum RoomClass { None, Bedroom, Bathroom, Kitchen, LivingRoom }
+    public enum RoomClass { None, Bedroom, Bathroom, Kitchen, LivingRoom, Cafe }
 
     /// <summary>
     /// Remembers which class belongs to which room. Rooms are re-detected after every change,

@@ -115,6 +115,11 @@ namespace EstateEmpire.Core
             x >= 12 && x < 23 && y >= 14 && y < 20 && x < g.Width && y < g.Height
             && Enumerable.Range(0, 4).All(s => g.GetUnit(x, y, (Side)s) == 0);
 
+        /// <summary>The same for one quarter, so that squares cut by a diagonal count too.</summary>
+        public static bool InHallQuarter(FloorGrid g, int x, int y, Side side) =>
+            x >= 12 && x < 23 && y >= 14 && y < 20 && x < g.Width && y < g.Height
+            && g.GetUnit(x, y, side) == 0;
+
         /// <summary>
         /// Squares where people meet: each seat in the hall, and the free squares beside a
         /// coffee machine there. Tables are never one.

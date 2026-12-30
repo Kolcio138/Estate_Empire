@@ -26,6 +26,7 @@ namespace EstateEmpire.Core
     public static class Visits
     {
         public const int Hours = 3;
+        public const int CafeTwoIn = 3; // a resident goes for a drink on two days in three
         public const int OneIn = 2; // chance that a pair meets on a given day
         public const int Bonus = 5; // happiness that day, for guest and host
         public const int Chatting = 6; // noise level at the host's
@@ -33,9 +34,12 @@ namespace EstateEmpire.Core
         private static readonly string StartOrder = "17 18 19 16 15 14 20 13 12 11 10 9 21 8 7";
 
         public static List<Visit> Plan(FloorGrid[] floors,
-            IEnumerable<(int id, Routine routine)> residents, int day)
+            IEnumerable<(int id, Routine routine)> residents, int day,
+            IEnumerable<(int id, Routine routine)> cafes = null)
         {
             var visits = new List<Visit>();
+            var everyone = residents.ToList();
+            residents = everyone;
             var byFloor = residents.GroupBy(r => floors.Length > 1 ? Career.FloorOf(r.id) : 0);
             foreach (var floor in byFloor.OrderBy(g => g.Key))
             {
@@ -56,6 +60,27 @@ namespace EstateEmpire.Core
                             visits.Add(new Visit(a.id, b.id, start));
                             break;
                         }
+                }
+            }
+
+            // Whoever has no other plans may go to a café while it is open, from any floor.
+            var open = (cafes ?? Enumerable.Empty<(int id, Routine routine)>()).OrderBy(c => c.id).ToList();
+            foreach (var (id, routine) in everyone.OrderBy(r => r.id))
+            {
+                if (visits.Any(v => v.Guest == id || v.Host == id)) continue;
+                if (Mix(day * 3571 + id * 17) % CafeTwoIn == 0) continue;
+                if (open.Count == 0) continue;
+                var cafe = open[(int)(Mix(day * 613 + id) % open.Count)];
+
+                // Different people like different times of day.
+                int first = (int)(Mix(day * 271 + id * 29) % 24);
+                for (int i = 0; i < 24; i++)
+                {
+                    int start = (first + i) % 24;
+                    if (start + Hours >= 24 || !Free(routine, start)
+                        || Enumerable.Range(start, Hours).Any(h => cafe.routine.IsAway(h + 0.5f))) continue;
+                    visits.Add(new Visit(id, cafe.id, start));
+                    break;
                 }
             }
             return visits;

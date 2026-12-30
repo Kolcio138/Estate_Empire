@@ -80,6 +80,7 @@ namespace EstateEmpire.Game
         private GUIStyle gainStyle;
         // A click in the panel that changes what the panel shows, done after drawing it.
         private System.Action afterPanel;
+        private static Color WorkerColor => new Color(0.95f, 0.25f, 0.75f); // pink
         private static readonly Color Broken = new Color(0.95f, 0.15f, 0.15f);
         private TenantChatter chatter = new TenantChatter();
         private bool career = true;
@@ -274,10 +275,15 @@ namespace EstateEmpire.Game
 
             List<int> home = tenancy.Occupied.Concat(Neighbours).ToList();
             float hour = GameClock.Hour(dayTimer);
+            ClimbStairs((int)hour);
+            List<int> bodies = home.SelectMany(Bodies).ToList();
+            var where = bodies.ToDictionary(key => key, key => WalkerFloor(key));
             for (int f = 0; f < floors.Length; f++)
-                floorWalkers[f].Update(floors[f], floorRooms[f], home.Where(id => LevelOf(id) == f).ToList(),
+                floorWalkers[f].Update(floors[f], floorRooms[f],
+                    bodies.Where(key => where[key] == f).ToList(),
                     id => RoutineOf(id).IsAway(hour), gameTime, ExitFrom(f), career && f == 0 || !career,
-                    id => PostOf(id, (int)hour));
+                    key => Routed(key, (int)hour, f));
+            ServeCustomers((int)hour, gameTime);
             home.RemoveAll(id => LevelOf(id) != level); // only this floor is drawn
             // Only people who are in the building can talk.
             home.RemoveAll(id => !walkers.TryGetPosition(id, out _));
@@ -334,10 +340,10 @@ namespace EstateEmpire.Game
                 // Speeds. In build mode the number keys pick tools instead.
                 if (tool == Tool.View)
                 {
-                    if (Keyboard.current.digit1Key.wasPressedThisFrame) speed = 0;
-                    if (Keyboard.current.digit2Key.wasPressedThisFrame) speed = 1;
-                    if (Keyboard.current.digit3Key.wasPressedThisFrame) speed = 2;
-                    if (Keyboard.current.digit4Key.wasPressedThisFrame) speed = 3;
+                    if (Keyboard.current.digit1Key.wasPressedThisFrame) SetSpeed(0);
+                    if (Keyboard.current.digit2Key.wasPressedThisFrame) SetSpeed(1);
+                    if (Keyboard.current.digit3Key.wasPressedThisFrame) SetSpeed(2);
+                    if (Keyboard.current.digit4Key.wasPressedThisFrame) SetSpeed(3);
                 }
                 if (Keyboard.current.spaceKey.wasPressedThisFrame) paused = !paused;
                 if (Keyboard.current.nKey.wasPressedThisFrame && tool != Tool.Apartment) showNoise = !showNoise;
@@ -447,7 +453,7 @@ namespace EstateEmpire.Game
                 AddToActiveGroup(apartment);
                 return;
             }
-            tenantShown = walkers.TenantAt(new Vector2(px, py));
+            tenantShown = TenantWalkers.Unit(walkers.TenantAt(new Vector2(px, py)));
             if (tenantShown != 0)
             {
                 apartment = tenantShown;
@@ -1107,12 +1113,14 @@ namespace EstateEmpire.Game
                 case RoomClass.Bathroom: return new Color(0.18f, 0.52f, 0.56f);
                 case RoomClass.Kitchen: return new Color(0.76f, 0.54f, 0.26f);
                 case RoomClass.LivingRoom: return new Color(0.30f, 0.56f, 0.38f);
+                case RoomClass.Cafe: return new Color(0.62f, 0.34f, 0.40f);
                 default: return new Color(0.48f, 0.50f, 0.54f);
             }
         }
 
         private static string ClassName(RoomClass c) =>
-            c == RoomClass.LivingRoom ? "Living room" : c.ToString();
+            c == RoomClass.LivingRoom ? "Living room"
+                : c == RoomClass.Cafe ? "Café" : c.ToString();
 
         private static Color ApartmentColor(List<int> owners)
         {
@@ -1277,7 +1285,8 @@ namespace EstateEmpire.Game
                         var origin = new Vector2(x, y);
                         Color color = TriangleColor(id, grid.GetZone(x, y, (Side)s));
                         // A light tint shows where common furniture can be placed.
-                        if (career && level == 0 && tenancy.CornerOwned && Career.InHall(grid, x, y))
+                        if (career && level == 0 && tenancy.CornerOwned
+                            && Career.InHallQuarter(grid, x, y, (Side)s))
                             color = Color.Lerp(color, HallTint, 0.18f);
                         AddTriangle(origin + a, origin + b, origin + new Vector2(0.5f, 0.5f), color);
                     }
@@ -1342,7 +1351,9 @@ namespace EstateEmpire.Game
             {
                 Vector2 p = walker.Value;
                 float alpha = walkers.Alpha(walker.Key);
-                Color body = career && !owned.Contains(walker.Key)
+                int unit = TenantWalkers.Unit(walker.Key);
+                Color body = tenancy.IsBusiness(unit) ? WorkerColor
+                    : career && !owned.Contains(unit)
                     ? new Color(0.55f, 0.65f, 0.8f) : new Color(1f, 0.55f, 0.35f);
                 body.a = alpha;
                 AddCircle(p, 0.33f, new Color(0.1f, 0.1f, 0.12f, alpha));
@@ -1489,18 +1500,21 @@ namespace EstateEmpire.Game
         {
             visits = Visits.Plan(floors, tenancy.Occupied.Concat(Neighbours)
                 .Where(id => !tenancy.IsBusiness(id))
-                .Select(id => (id, RoutineOf(id))), tenancy.Day);
+                .Select(id => (id, RoutineOf(id))), tenancy.Day,
+                tenancy.Occupied.Where(tenancy.IsBusiness).Select(id => (id, RoutineOf(id))));
             noise = Noise.Evaluate(floors, Noise.Residents(tenancy), visits);
         }
 
         // Where someone should be at this hour: at a neighbour's, with a guest, or at the TV.
-        private Post? PostOf(int id, int hour)
+        private Post? PostOf(int key, int hour)
         {
-            if (tenancy.IsBusiness(id)) return null;
+            int id = TenantWalkers.Unit(key);
+            if (tenancy.IsBusiness(id)) return WorkPost(id, key / TenantWalkers.Staff, hour);
             FloorGrid g = GridOf(id);
             foreach (Visit v in visits)
             {
                 if (!v.At(hour) || v.Guest != id && v.Host != id) continue;
+                if (tenancy.IsBusiness(v.Host)) return DrinkPost(v, hour);
                 Furniture seat = Visits.Seat(g, v.Host);
                 if (seat == null) break;
                 var at = new Spot(seat.X, seat.Y, Side.North);
@@ -1515,6 +1529,143 @@ namespace EstateEmpire.Game
                 && Television.Watching(g, id, out _, out Furniture sofa))
                 return new Post { Spot = new Spot(sofa.X, sofa.Y, Side.North), Unit = id, Doing = "Watching TV" };
             return null;
+        }
+
+        // Each customer takes a chair of their own, or stands by a table if all are taken.
+        private Post? DrinkPost(Visit visit, int hour)
+        {
+            FloorGrid g = GridOf(visit.Host);
+
+            // First to the counter to order.
+            if (!served.Contains(Order(visit)) && CounterFront(visit.Host) is Spot counter)
+                return new Post { Spot = counter, Unit = visit.Host, Doing = "Ordering a coffee" };
+            List<Spot> places = g.Furniture
+                .Where(f => (f.Type == FurnitureType.Chair || f.Type == FurnitureType.Sofa
+                        || f.Type == FurnitureType.Table)
+                    && g.GetUnit(f.X, f.Y, Side.North) == visit.Host)
+                .OrderBy(f => f.Type == FurnitureType.Table ? 1 : 0).ThenBy(f => f.Y).ThenBy(f => f.X)
+                .Select(f => new Spot(f.X, f.Y, Side.North)).ToList();
+            if (places.Count == 0) return null;
+
+            int turn = visits.Where(v => v.Host == visit.Host && v.At(hour))
+                .OrderBy(v => v.Guest).TakeWhile(v => v.Guest != visit.Guest).Count();
+            return new Post { Spot = places[turn % places.Count], Unit = visit.Host, Doing = "Having a drink" };
+        }
+
+        private const float OrderTime = 1.5f; // game seconds at the counter
+        private readonly HashSet<(int, int, int)> served = new HashSet<(int, int, int)>();
+        private readonly Dictionary<int, float> ordering = new Dictionary<int, float>();
+
+        private (int, int, int) Order(Visit v) => (v.Guest, tenancy.Day, v.Start);
+
+        // Anyone who has stood at the counter long enough gets their cup and goes to sit.
+        private void ServeCustomers(int hour, float time)
+        {
+            foreach (Visit v in visits)
+            {
+                if (!v.At(hour) || !tenancy.IsBusiness(v.Host) || served.Contains(Order(v))
+                    || !floorWalkers[LevelOf(v.Host)].Arrived(v.Guest)) continue;
+                ordering.TryGetValue(v.Guest, out float waited);
+                if ((waited += time) < OrderTime) ordering[v.Guest] = waited;
+                else
+                {
+                    ordering.Remove(v.Guest);
+                    served.Add(Order(v));
+                }
+            }
+        }
+
+        // The free square in front of the counter, or else any free one beside it.
+        private Spot? CounterFront(int id)
+        {
+            FloorGrid g = GridOf(id);
+            RoomMap map = floorRooms[LevelOf(id)];
+            Furniture counter = g.Furniture.FirstOrDefault(f =>
+                f.Type == FurnitureType.Counter && g.GetUnit(f.X, f.Y, Side.North) == id);
+            if (counter == null) return null;
+
+            // The rotation says which side the back is on.
+            var front = (x: counter.Rotation == 1 ? -1 : counter.Rotation == 3 ? 1 : 0,
+                y: counter.Rotation == 0 ? -1 : counter.Rotation == 2 ? 1 : 0);
+            var sides = new[] { front, (-1, 0), (1, 0), (0, -1), (0, 1) };
+            int room = map.RoomIndexAt(counter.X, counter.Y, Side.North);
+            foreach (var (dx, dy) in sides)
+                for (int x = counter.X; x < counter.X + counter.Width; x++)
+                    for (int y = counter.Y; y < counter.Y + counter.Depth; y++)
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (nx >= 0 && ny >= 0 && nx < g.Width && ny < g.Height
+                            && g.GetUnit(nx, ny, Side.North) == id && FurnitureRules.At(g, nx, ny) == null
+                            && map.RoomIndexAt(nx, ny, Side.North) == room)
+                            return new Spot(nx, ny, Side.North);
+                    }
+            return null;
+        }
+
+        // The floor someone is on now: not always the one they live on.
+        private int WalkerFloor(int key)
+        {
+            for (int f = 0; f < floors.Length; f++)
+                if (floorWalkers[f].Has(key)) return f;
+            return LevelOf(TenantWalkers.Unit(key));
+        }
+
+        // Where to head on this floor: to the stairs if the place is on another one.
+        private Post? Routed(int key, int hour, int floor)
+        {
+            Post? goal = PostOf(key, hour);
+            int target = LevelOf(goal?.Unit ?? TenantWalkers.Unit(key));
+            if (target == floor || floors[floor].Stairs.Count == 0) return goal;
+            var (x, y) = floors[floor].Stairs.First();
+            return new Post
+            {
+                Spot = new Spot(x, y, Side.North), Unit = TenantWalkers.Unit(key),
+                Doing = goal?.Doing ?? "Heading home"
+            };
+        }
+
+        private void ClimbStairs(int hour)
+        {
+            for (int f = 0; f < floors.Length; f++)
+                foreach (int key in floorWalkers[f].Keys.ToList())
+                {
+                    int target = LevelOf(PostOf(key, hour)?.Unit ?? TenantWalkers.Unit(key));
+                    if (target != f && floorWalkers[f].AtStairs(floors[f], key))
+                        floorWalkers[f].Hand(key, floorWalkers[target]);
+                }
+        }
+
+        // One body per resident, or one per worker of a business.
+        private IEnumerable<int> Bodies(int id)
+        {
+            int count = tenancy.IsBusiness(id) ? tenancy.Tenant(id).Workers : 1;
+            return Enumerable.Range(0, count).Select(k => id + k * TenantWalkers.Staff);
+        }
+
+        // Workers stand on free squares near the counter and swap places every three hours.
+        private Post? WorkPost(int id, int worker, int hour)
+        {
+            FloorGrid g = GridOf(id);
+            RoomMap map = floorRooms[LevelOf(id)];
+            Furniture counter = g.Furniture.FirstOrDefault(f =>
+                f.Type == FurnitureType.Counter && g.GetUnit(f.X, f.Y, Side.North) == id);
+            if (counter == null) return null;
+
+            int room = map.RoomIndexAt(counter.X, counter.Y, Side.North);
+            var free = new List<Spot>();
+            for (int x = 0; x < g.Width; x++)
+                for (int y = 0; y < g.Height; y++)
+                    if (g.GetUnit(x, y, Side.North) == id && map.RoomIndexAt(x, y, Side.North) == room
+                        && FurnitureRules.At(g, x, y) == null)
+                        free.Add(new Spot(x, y, Side.North));
+            Spot? customers = CounterFront(id);
+            if (customers is Spot taken) free.RemoveAll(s => s.X == taken.X && s.Y == taken.Y);
+            if (free.Count == 0) return null;
+
+            int workers = tenancy.Tenant(id).Workers;
+            List<Spot> near = free.OrderBy(s => (s.X - counter.X) * (s.X - counter.X)
+                + (s.Y - counter.Y) * (s.Y - counter.Y)).Take(workers + 1).ToList();
+            return new Post { Spot = near[(worker + hour / 3) % near.Count], Unit = id, Doing = "Working" };
         }
 
         // The other end of a sofa, or else a square next to the host's chair.
@@ -1536,7 +1687,7 @@ namespace EstateEmpire.Game
             int hour = (int)GameClock.Hour(dayTimer);
             foreach (Visit v in visits)
             {
-                if (!v.At(hour) || LevelOf(v.Host) != level
+                if (!v.At(hour) || LevelOf(v.Host) != level || tenancy.IsBusiness(v.Host)
                     || !walkers.Arrived(v.Guest) || !walkers.Arrived(v.Host)) continue;
                 if (talkingGuest != v.Guest) visitTalk = 0f;
                 talkingGuest = v.Guest;
@@ -1602,6 +1753,12 @@ namespace EstateEmpire.Game
             GUI.color = normal;
         }
 
+        private void SetSpeed(int index)
+        {
+            speed = index;
+            paused = false;
+        }
+
         private void DrawTopBar()
         {
             var area = new Rect(0, 0, Screen.width - PanelWidth, TopBar);
@@ -1609,12 +1766,19 @@ namespace EstateEmpire.Game
             GUILayout.BeginArea(new Rect(10, 8, area.width - 20, TopBar - 10));
             GUILayout.BeginHorizontal();
             GUILayout.Label("Money: " + tenancy.Money, GUILayout.Width(120));
-            if (GUILayout.Button(paused ? "Resume" : "Pause", GUILayout.Width(70))) paused = !paused;
+            // Pause and the speeds are one row of choices: exactly one is lit.
             if (speedButtons == null)
-                speedButtons = Speeds.Select((times, i) => new GUIContent(new string('>', i + 1),
-                    times + "x  ·  1 day = " + Mathf.RoundToInt(GameClock.SecondsPerDay / times) + " s"))
+                speedButtons = new[] { new GUIContent("II", "Pause (Space)") }
+                    .Concat(Speeds.Select((times, i) => new GUIContent(new string('>', i + 1),
+                        times + "x  ·  1 day = " + Mathf.RoundToInt(GameClock.SecondsPerDay / times) + " s")))
                     .ToArray();
-            speed = GUILayout.Toolbar(speed, speedButtons, GUILayout.Width(190));
+            int lit = paused ? 0 : speed + 1;
+            int chosen = GUILayout.Toolbar(lit, speedButtons, GUILayout.Width(240));
+            if (chosen != lit)
+            {
+                paused = chosen == 0;
+                if (chosen > 0) speed = chosen - 1;
+            }
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Save (F5)", GUILayout.Width(90))
                 && stroke == null && zoneStroke == null) Save();
@@ -1724,7 +1888,8 @@ namespace EstateEmpire.Game
             GUILayout.Label("Asked for: " + person.Wants + (person.Fussy ? "  ·  fussy about repairs" : "")
                 + BringsTag(person));
             GUILayout.Label(RoutineOf(id).ToString());
-            GUILayout.Label("Now: " + walkers.Activity(grid, id));
+            int on = WalkerFloor(id);
+            GUILayout.Label("Now: " + floorWalkers[on].Activity(floors[on], id));
             GUILayout.Label("Happiness: " + tenancy.Mood(id) + " / 100");
             GUILayout.Label("Rent: " + tenancy.Rent(id) + " / month");
             GUILayout.Label("Lived here: " + tenancy.DaysLived(id) + " days");
@@ -1785,7 +1950,7 @@ namespace EstateEmpire.Game
                 if (GUILayout.Button("Rotate (R)")) rotation = (rotation + 1) % 4;
             }
             else if (tool == Tool.Room)
-                for (int i = 1; i <= 4; i++)
+                for (int i = 1; i <= (int)RoomClass.Cafe; i++)
                 {
                     if (GUILayout.Button(Mark((RoomClass)i == roomClass) + ClassName((RoomClass)i)))
                         roomClass = (RoomClass)i;
@@ -2079,7 +2244,7 @@ namespace EstateEmpire.Game
             if (occupied)
             {
                 GUILayout.Label(tenancy.Tenant(id).Name + " pays " + tenancy.Rent(id) + " a month");
-                GUILayout.Label(walkers.TryGetPosition(id, out _) ? "In the building" : "Away");
+                GUILayout.Label(floorWalkers[WalkerFloor(id)].Has(id) ? "In the building" : "Away");
                 if (GUILayout.Button("View tenant")) afterPanel = () => { LeaveBuildMode(); StopGrouping(); tenantShown = id; };
             }
 

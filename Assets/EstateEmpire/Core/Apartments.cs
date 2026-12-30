@@ -117,15 +117,21 @@ namespace EstateEmpire.Core
                 : new[] { RoomClass.Bedroom, RoomClass.Bathroom, RoomClass.Kitchen };
             if (cafe)
             {
-                void Need(FurnitureType type, int count, string words)
+                // Only what stands in a café room counts, so nothing can hide in the bathroom.
+                List<int> serving = mine.Where(r => grid.Classes.Get(map, r) == RoomClass.Cafe).ToList();
+                if (serving.Count == 0) problems.Add("Needs a café room");
+                else
                 {
-                    if (grid.Furniture.Count(f => f.Type == type
-                            && mine.Contains(map.RoomIndexAt(f.X, f.Y, Side.North))) < count)
-                        problems.Add(words);
+                    void Need(FurnitureType type, int count, string words)
+                    {
+                        if (grid.Furniture.Count(f => f.Type == type
+                                && serving.Contains(map.RoomIndexAt(f.X, f.Y, Side.North))) < count)
+                            problems.Add(words);
+                    }
+                    Need(FurnitureType.Counter, 1, "Café room needs a counter");
+                    Need(FurnitureType.Table, CafeTables, "Café room needs " + CafeTables + " tables");
+                    Need(FurnitureType.Chair, CafeChairs, "Café room needs " + CafeChairs + " chairs");
                 }
-                Need(FurnitureType.Counter, 1, "Needs a counter");
-                Need(FurnitureType.Table, CafeTables, "Needs " + CafeTables + " tables");
-                Need(FurnitureType.Chair, CafeChairs, "Needs " + CafeChairs + " chairs");
             }
 
             foreach (RoomClass needed in rooms)

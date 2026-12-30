@@ -16,6 +16,15 @@ namespace EstateEmpire.Game
     /// <summary>Where each tenant is. Only for show: rent does not depend on it.</summary>
     public class TenantWalkers
     {
+        /// <summary>
+        /// A walker is known by its apartment number. Further workers of a business add this
+        /// once each.
+        /// </summary>
+        public const int Staff = 1000;
+
+        public static int Unit(int key) => key % Staff;
+        private const float Brisk = 2.2f;
+
         private const float Speed = 2.5f; // squares per second
         private const float Rest = 2f; // seconds at each stop
 
@@ -123,6 +132,26 @@ namespace EstateEmpire.Game
             return found;
         }
 
+        public bool Has(int key) => walkers.ContainsKey(key);
+
+        public IEnumerable<int> Keys => walkers.Keys;
+
+        /// <summary>True when someone is standing at the stairs, ready to change floor.</summary>
+        public bool AtStairs(FloorGrid grid, int key) => walkers.TryGetValue(key, out Walker w)
+            && !w.Leaving && w.Path.Count == 0 && grid.Stairs.Contains((w.At.X, w.At.Y));
+
+        /// <summary>Takes someone up or down the stairs, which are in the same place on each floor.</summary>
+        public void Hand(int key, TenantWalkers other)
+        {
+            if (!walkers.TryGetValue(key, out Walker w)) return;
+            walkers.Remove(key);
+            w.Post = null;
+            w.Meeting = false;
+            w.Wait = 0f;
+            w.Alpha = 0f; // they appear gradually on the other floor
+            other.walkers[key] = w;
+        }
+
         /// <summary>True once someone has reached the place they were heading for.</summary>
         public bool Arrived(int id) => walkers.TryGetValue(id, out Walker w)
             && w.Post != null && w.Path.Count == 0 && w.At.Equals(w.Post.Value.Spot);
@@ -131,6 +160,7 @@ namespace EstateEmpire.Game
         {
             if (!walkers.TryGetValue(id, out Walker w)) return "Away";
             if (Arrived(id)) return w.Post.Value.Doing;
+            if (w.Post != null) return "On the way: " + w.Post.Value.Doing.ToLower();
             bool walking = w.Path.Count > 0;
             Spot spot = walking ? w.Path.Last() : w.At;
             Furniture item = FurnitureRules.At(grid, spot.X, spot.Y);
@@ -147,16 +177,21 @@ namespace EstateEmpire.Game
                 walkers.Remove(id);
             Meet(grid, time);
 
-            foreach (int id in home)
+            foreach (int key in home)
             {
+                int id = Unit(key);
                 bool isOut = away(id);
-                if (!walkers.TryGetValue(id, out Walker w))
+                if (!walkers.TryGetValue(key, out Walker w))
                 {
                     if (isOut) continue;
-                    if (!Goal(grid, id, out Spot first)) continue;
+                    // Someone expected somewhere heads straight there.
+                    Post? due = post(key);
+                    Spot first;
+                    if (due != null) first = due.Value.Spot;
+                    else if (!Goal(grid, id, out first)) continue;
                     // A new tenant arrives from outside, if there is a way in.
-                    List<Spot> way = Walking.Path(grid, id, exit, first);
-                    w = walkers[id] = new Walker { At = way != null ? way[0] : first };
+                    List<Spot> way = Walking.Path(grid, id, exit, first, due?.Unit ?? 0);
+                    w = walkers[key] = new Walker { At = way != null ? way[0] : first };
                     w.Position = Point(grid, w.At);
                     if (way != null) foreach (Spot s in way) w.Path.Enqueue(s);
                     // Through a front door, they start a little further out and walk up to it.
@@ -164,20 +199,21 @@ namespace EstateEmpire.Game
                         w.Position += (Point(grid, way[0]) - Point(grid, way[1])).normalized * Approach;
                 }
 
-                w.Post = isOut || w.Meeting ? null : post(id);
+                w.Post = isOut || w.Meeting ? null : post(key);
 
                 if (isOut && !w.Leaving) Leave(grid, id, w, exit);
                 else if (!isOut) w.Leaving = false;
 
                 // How far anyone gets this frame.
-                float step = Speed * time;
+                // Someone with somewhere to be walks briskly, or far flats would never get there.
+                float step = Speed * time * (w.Post != null ? Brisk : 1f);
 
                 // Upstairs they are gone at the stairs; downstairs they walk on past the door.
                 if (w.Leaving && w.Path.Count == 0)
                 {
                     if (outdoors) w.Position += w.Heading * step;
                     w.Alpha -= step / FadeSquares;
-                    if (!outdoors || w.Alpha <= 0f) walkers.Remove(id);
+                    if (!outdoors || w.Alpha <= 0f) walkers.Remove(key);
                     continue;
                 }
 

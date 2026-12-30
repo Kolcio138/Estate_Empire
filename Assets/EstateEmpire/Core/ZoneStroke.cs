@@ -47,6 +47,8 @@ namespace EstateEmpire.Core
                     {
                         var side = (Side)s;
                         if (rooms.RoomIndexAt(x, y, side) != room) continue;
+                        // A common zone belongs to nobody's apartment.
+                        if (zone == Zone.Common && grid.GetUnit(x, y, side) != 0) continue;
 
                         int cx = x, cy = y;
                         Zone old = grid.GetZone(cx, cy, side);

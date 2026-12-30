@@ -73,7 +73,6 @@ namespace EstateEmpire.Tests
         public void AllStartingFurnitureIsPlacedByTheRules()
         {
             FloorGrid g = Career.Building();
-            Career.FurnishCorner(g);
             var items = g.Furniture.ToList();
             foreach (Furniture f in items) g.RemoveFurniture(f);
             RoomMap map = RoomDetector.Detect(g);
@@ -84,45 +83,51 @@ namespace EstateEmpire.Tests
             }
         }
 
+        // A common zone in the middle of the corridor, with two chairs at a table.
+        private static void MakeCorner(FloorGrid g)
+        {
+            new ZoneStroke(g, RoomDetector.Detect(g), 15.5f, 15.5f, Zone.Common).Extend(20.5f, 18.5f);
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 15, 2));
+            g.AddFurniture(new Furniture(FurnitureType.Table, 17, 16, 0));
+            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 17, 0));
+        }
+
         [Test]
-        public void TheCommonCornerRaisesHappinessAndSurvivesSaving()
+        public void ACommonZoneRaisesHappinessAndSurvivesSaving()
         {
             FloorGrid g = Career.Building();
             Person person = Person.Find("Kuba");
             int before = Happiness.Score(g, 2, person, true);
-            Career.FurnishCorner(g);
+            MakeCorner(g);
             FloorGrid loaded = FloorPlanFile.Read(FloorPlanFile.Write(g));
             Assert.That(Career.HasCorner(loaded), Is.EqualTo(true));
             Assert.That(Happiness.Score(loaded, 2, person, true), Is.EqualTo(before + Happiness.CornerBonus));
         }
 
         [Test]
-        public void TheHallCanBeFurnishedOnlyOnceTheCornerIsOwned()
+        public void TheCorridorCanBeFurnishedOnlyOnceItIsOwned()
         {
             FloorGrid before = Career.Building(), after = Career.Building();
-            RoomMap map = RoomDetector.Detect(after);
             var bench = new Furniture(FurnitureType.Bench, 19, 17, 0);
-            Assert.That(FurnitureRules.WhyNot(after, map, bench), Is.EqualTo(null));
+            Assert.That(FurnitureRules.WhyNot(after, RoomDetector.Detect(after), bench), Is.EqualTo(null));
             after.AddFurniture(bench);
             Assert.That(Career.OnlyOwnChanged(before, after, Owned), Is.EqualTo(false));
             Assert.That(Career.OnlyOwnChanged(before, after, Owned, true), Is.EqualTo(true));
         }
 
         [Test]
-        public void TheHallDoesNotIncludeTheCorridorOrApartments()
+        public void ACommonZoneNeverCoversAnApartment()
         {
             FloorGrid g = Career.Building();
-            Assert.That(Career.InHall(g, 17, 16), Is.EqualTo(true));
-            Assert.That(Career.InHall(g, 11, 16), Is.EqualTo(false));
-            Assert.That(Career.InHall(g, 23, 16), Is.EqualTo(false));
-            Assert.That(Career.InHall(g, 12, 14), Is.EqualTo(false));
+            new ZoneStroke(g, RoomDetector.Detect(g), 8.5f, 12.5f, Zone.Common).Extend(10.5f, 13.5f);
+            Assert.That(g.GetZone(9, 12, Side.North), Is.EqualTo(Zone.None));
         }
 
         [Test]
         public void PeopleMeetOnSeatsAndNeverOnTheTable()
         {
             FloorGrid g = Career.Building();
-            Career.FurnishCorner(g);
+            MakeCorner(g);
             var spots = Career.MeetingSpots(g);
             Assert.That(spots.Count, Is.EqualTo(2));
             Assert.That(spots.Contains((17, 16)), Is.EqualTo(false));
@@ -148,12 +153,104 @@ namespace EstateEmpire.Tests
         }
 
         [Test]
-        public void OwningTheCornerIsSaved()
+        public void OwnedCorridorsAreSaved()
         {
-            var t = new Tenancy(Career.StartMoney) { CornerOwned = true };
+            var t = new Tenancy(Career.StartMoney);
+            t.OwnCorridor(2);
             string text = CareerSave.Write(Career.AllFloors(), t, new[] { 4 });
             CareerSave.Read(text, out _, out Tenancy loaded, out _);
-            Assert.That(loaded.CornerOwned, Is.EqualTo(true));
+            Assert.That(loaded.HasCorridor(2), Is.EqualTo(true));
+            Assert.That(loaded.HasCorridor(0), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void AnOldCommonCornerBecomesACorridorWithACommonZone()
+        {
+            FloorGrid[] floors = Career.AllFloors();
+            floors[0].AddFurniture(new Furniture(FurnitureType.Chair, 17, 15, 2));
+            floors[0].AddFurniture(new Furniture(FurnitureType.Chair, 17, 17, 0));
+            string text = CareerSave.Write(floors, new Tenancy(Career.StartMoney), new[] { 4 });
+            text = text.Insert(text.IndexOf("\nplan"), "\ncorner");
+            CareerSave.Read(text, out FloorGrid[] loaded, out Tenancy t, out _);
+            Assert.That(t.HasCorridor(0), Is.EqualTo(true));
+            Assert.That(Career.HasCorner(loaded[0]), Is.EqualTo(true));
+        }
+
+        [Test]
+        public void NewApartmentsKeepTheirFloorWithoutALimit()
+        {
+            FloorGrid[] floors = Career.AllFloors();
+            for (int f = 0; f < floors.Length; f++)
+            {
+                int id = Career.NewId(floors[f], f);
+                Assert.That(Career.FloorOf(id), Is.EqualTo(f));
+                floors[f].SetUnit(17, 16, Side.North, id);
+                int next = Career.NewId(floors[f], f);
+                Assert.That(Career.FloorOf(next), Is.EqualTo(f));
+                Assert.That(next, Is.EqualTo(id + Career.Floors));
+            }
+        }
+
+        [Test]
+        public void SavingWorksWithNoApartmentsLeft()
+        {
+            string text = CareerSave.Write(Career.AllFloors(), new Tenancy(5), new int[0]);
+            CareerSave.Read(text, out _, out _, out var owned);
+            Assert.That(owned.Count, Is.EqualTo(0));
+        }
+
+        // Walls of a room hanging on the left side of the building, from x = 0 to the outer wall.
+        private static void Annex(FloorGrid g)
+        {
+            for (int x = 0; x < 2; x++)
+            {
+                g.SetHorizontalWall(x, 10, true);
+                g.SetHorizontalWall(x, 13, true);
+            }
+            for (int y = 10; y < 13; y++) g.SetVerticalWall(0, y, true);
+        }
+
+        [Test]
+        public void NewSpaceCostsPerTileOnTheGroundAndMoreOverAir()
+        {
+            FloorGrid below = Career.Building(), before = Career.Floor(1), after = Career.Floor(1);
+            Annex(after);
+            Assert.That(Costs.Space(below, before, after), Is.EqualTo(6 * Costs.OverAirTile));
+            Assert.That(Costs.Space(below, after, before), Is.EqualTo(-3 * Costs.OverAirTile));
+            Assert.That(Costs.Space(null, before, after), Is.EqualTo(6 * Costs.LandTile));
+            Annex(below);
+            Assert.That(Costs.Space(below, before, after), Is.EqualTo(6 * Costs.OverFloorTile));
+            Assert.That(Costs.Space(below, after, before), Is.EqualTo(-3 * Costs.OverFloorTile));
+        }
+
+        [Test]
+        public void TheGroundUnderAnUpstairsRoomCannotBeRemoved()
+        {
+            FloorGrid ground = Career.Building(), without = Career.Building(), upper = Career.Floor(1);
+            Annex(ground);
+            Annex(upper);
+            Assert.That(Career.WhyNotExtend(ground, without, upper) != null, Is.EqualTo(true));
+            Assert.That(Career.WhyNotExtend(without, ground, upper), Is.EqualTo(null));
+            Assert.That(Career.WhyNotExtend(ground, without, Career.Floor(1)), Is.EqualTo(null));
+        }
+
+        [Test]
+        public void TheStairsStayInTheCorridor()
+        {
+            FloorGrid before = Career.Building(), after = Career.Building();
+            var (x, y) = after.Stairs[0];
+            after.SetUnit(x, y, Side.North, 31);
+            Assert.That(Career.WhyNotExtend(before, after, null) != null, Is.EqualTo(true));
+        }
+
+        [Test]
+        public void AFloorIsYoursWithEveryApartmentAndTheCorridor()
+        {
+            FloorGrid g = Career.Building();
+            var all = Apartments.Ids(g);
+            Assert.That(Career.OwnsFloor(g, true, all), Is.EqualTo(true));
+            Assert.That(Career.OwnsFloor(g, false, all), Is.EqualTo(false));
+            Assert.That(Career.OwnsFloor(g, true, Owned), Is.EqualTo(false));
         }
 
         [Test]

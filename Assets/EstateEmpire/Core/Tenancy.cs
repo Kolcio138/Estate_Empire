@@ -30,7 +30,8 @@ namespace EstateEmpire.Core
         public IEnumerable<string> SaveLines()
         {
             yield return $"money {Day} {Money}";
-            if (CornerOwned) yield return "corner";
+            foreach (int f in corridors.OrderBy(f => f)) yield return $"corridor {f}";
+            foreach (string line in ResearchLines()) yield return line;
             foreach (int g in Groups) yield return $"group {g} {(AutoRepairOn(g) ? 1 : 0)}";
             foreach (var m in groupOf.OrderBy(m => m.Key)) yield return $"member {m.Key} {m.Value}";
             foreach (var b in broken.OrderBy(b => b.Key)) yield return $"broken {b.Key.id} {(int)b.Key.type} {b.Value}";
@@ -51,6 +52,8 @@ namespace EstateEmpire.Core
             {
                 string[] p = line.Split(' ');
                 bool named = p[0] == "tenant" && p.Length == 8;
+                // These lines hold names as well as numbers.
+                if (!first && t.LoadResearch(p)) continue;
                 var n = new int[p.Length];
                 for (int i = 1; i < p.Length; i++)
                     if (!(named && i == 2) && !int.TryParse(p[i], out n[i]))
@@ -61,7 +64,8 @@ namespace EstateEmpire.Core
                     t.Day = n[1];
                     t.Money = n[2];
                 }
-                else if (!first && p[0] == "corner" && p.Length == 1) t.CornerOwned = true;
+                else if (!first && p[0] == "corner" && p.Length == 1) t.HadCorner = true;
+                else if (!first && p[0] == "corridor" && p.Length == 2) t.corridors.Add(n[1]);
                 else if (!first && p[0] == "group" && p.Length == 3) t.autoRepair[n[1]] = n[2] == 1;
                 else if (!first && p[0] == "member" && p.Length == 3 && t.autoRepair.ContainsKey(n[2]))
                     t.groupOf[n[1]] = n[2];
@@ -109,12 +113,16 @@ namespace EstateEmpire.Core
                 .OrderBy(i => Scramble(Scramble(unchecked((uint)(id * 7919 + month * 104729))) + (uint)i))
                 .Select(i => Person.All[i])
                 .Where(p => !tenants.Values.Contains(p)
+                    && (p.Needs == null || Has(p.Needs.Value))
                     && (p.Demand != Demand.Space || area >= Person.SpaceWanted))
                 .ToList();
             Person easy = free.FirstOrDefault(p => p.Demand == Demand.None && p.StayMonths == 0);
             var list = new List<Person>();
             if (easy != null) list.Add(easy);
-            list.AddRange(free.Where(p => p != easy).Take(ApplicantsShown - list.Count));
+            // One of the kind that was unlocked, so research is noticed.
+            Person special = free.FirstOrDefault(p => p.Needs != null);
+            if (special != null) list.Add(special);
+            list.AddRange(free.Where(p => p != easy && p != special).Take(ApplicantsShown - list.Count));
             return list;
         }
 
@@ -130,6 +138,17 @@ namespace EstateEmpire.Core
         }
 
         public bool IsBusiness(int id) => Tenant(id)?.IsBusiness == true;
+        public bool IsStudio(int id) => Tenant(id)?.IsStudio == true;
+        public bool IsCafe(int id) => IsBusiness(id) && !IsStudio(id);
+
+        /// <summary>Design studios asking for this unit. None until they are researched.</summary>
+        public List<Person> StudioApplicants() => !Has(Topic.DesignStudio) ? new List<Person>()
+            : Person.Studios.Where(p => !tenants.Values.Contains(p)).ToList();
+
+        /// <summary>What this person offers today.</summary>
+        public int Asking(FloorGrid grid, int id, Person person) =>
+            Offer(grid, id, person) * (Has(Topic.Marketing) ? 100 + MarketingBonus : 100) / 100
+                / RentStep * RentStep;
 
         /// <summary>The monthly rent this person offers for this apartment.</summary>
         public static int Offer(FloorGrid grid, int id, Person person) =>
@@ -138,7 +157,8 @@ namespace EstateEmpire.Core
         /// <summary>Why this person cannot move in now, or null if they can.</summary>
         public string WhyNotAccept(FloorGrid grid, int id, Person person, bool complete) =>
             IsOccupied(id) ? "Someone lives there"
-            : !complete ? (person.IsBusiness ? "Finish the café first" : "Finish the apartment first")
+            : !complete ? (person.IsStudio ? "Finish the studio first"
+                : person.IsBusiness ? "Finish the café first" : "Finish the apartment first")
             : BrokenIn(id).Count > 0 ? "Repair what is broken first"
             : !Happiness.Meets(grid, id, person) ? "Needs " + person.Wants
             : person.Brings is FurnitureType thing && Belongings.FindSpot(grid, id, thing) == null
@@ -148,9 +168,10 @@ namespace EstateEmpire.Core
         /// <summary>Lets the apartment to an applicant. Rent is paid from the next day.</summary>
         public bool Accept(FloorGrid grid, int id, Person person, bool complete)
         {
-            if (WhyNotAccept(grid, id, person, complete) != null || !(person.IsBusiness ? BusinessApplicants(id) : Applicants(grid, id)).Contains(person))
+            if (WhyNotAccept(grid, id, person, complete) != null || !(person.IsStudio ? StudioApplicants()
+                    : person.IsBusiness ? BusinessApplicants(id) : Applicants(grid, id)).Contains(person))
                 return false;
-            Restore(id, person, Offer(grid, id, person), 0, Happiness.Score(grid, id, person, complete), 0, 0);
+            Restore(id, person, Asking(grid, id, person), 0, Happiness.Score(grid, id, person, complete), 0, 0);
             if (person.Brings is FurnitureType thing)
                 grid.AddFurniture(Belongings.FindSpot(grid, id, thing));
             return true;
@@ -168,7 +189,10 @@ namespace EstateEmpire.Core
         public int Mood(int id) => moods.TryGetValue(id, out int mood) ? mood : 0;
 
         public int Day { get; private set; } = 1;
-        public bool CornerOwned { get; set; } // the player may furnish the central hall
+        private readonly HashSet<int> corridors = new HashSet<int>(); // floors whose corridor is owned
+        public bool HasCorridor(int floor) => corridors.Contains(floor);
+        public void OwnCorridor(int floor) => corridors.Add(floor);
+        public bool HadCorner { get; private set; } // read from a save made before corridors
         public const int StartMoney = 3000;
         public int Money { get; private set; }
 
@@ -232,7 +256,12 @@ namespace EstateEmpire.Core
                 int stay = tenants[id].StayMonths * DaysPerMonth;
                 if (stay > 0 && daysRented[id] >= stay) finished.Add(id);
                 else if (unhappyDays[id] >= UnhappyDaysBeforeLeaving) unhappy.Add(id);
+                // Each month lived is judged once.
+                if (daysRented[id] % DaysPerMonth == 0)
+                    ChangeReputation(moods[id] >= HappyMood ? 1 : moods[id] < UnhappyBelow ? -1 : 0);
             }
+            ChangeReputation(-LeftUnhappy * unhappy.Count);
+            Study();
             foreach (int id in unhappy.Concat(finished).ToList()) EndLease(id);
         }
     }

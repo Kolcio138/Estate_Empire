@@ -38,6 +38,7 @@ namespace EstateEmpire.Core
         }
 
         public const int CornerBonus = 5; // for having somewhere to meet
+        public const int ExtraBonus = 3; // each for a bookshelf and a wardrobe
         public const int ComfortBonus = 5; // each for a sofa, a table and a TV with a seat
 
         /// <summary>0 to 100. The rent was agreed, so it no longer matters here.</summary>
@@ -54,6 +55,8 @@ namespace EstateEmpire.Core
                 + (Has(grid, id, FurnitureType.Sofa) ? ComfortBonus : 0)
                 + (Has(grid, id, FurnitureType.Table) ? ComfortBonus : 0)
                 + (Television.Watching(grid, id, out _, out _) ? ComfortBonus : 0)
+                + (Has(grid, id, FurnitureType.Bookshelf) ? ExtraBonus : 0)
+                + (Has(grid, id, FurnitureType.Wardrobe) ? ExtraBonus : 0)
                 + (corner ? CornerBonus : 0);
             return Math.Max(0, Math.Min(100, score));
         }

@@ -5,7 +5,8 @@ namespace EstateEmpire.Core
 {
     public enum FurnitureType { Bed, Sofa, Table, Toilet, Shower, Stove, Fridge, Junk, Chair, Bench, Coffee, // Coffee: a coffee machine
         DrumKit, StreamDesk, Speaker, Plants, // these belong to tenants; see Belongings
-        TV, Counter } // new kinds go at the end; the counter is for cafés
+        TV, Counter, // the counter is for cafés
+        Bookshelf, Wardrobe, Desk } // new kinds go at the end; the desk is for studios
 
     /// <summary>One placed item. Size is in whole squares; rotation is 0 to 3 quarter turns.</summary>
     public class Furniture
@@ -24,7 +25,8 @@ namespace EstateEmpire.Core
         }
 
         private int BaseWidth => Type == FurnitureType.Sofa || Type == FurnitureType.Bench
-            || Type == FurnitureType.DrumKit || Type == FurnitureType.Counter ? 2 : 1;
+            || Type == FurnitureType.DrumKit || Type == FurnitureType.Counter
+            || Type == FurnitureType.Wardrobe ? 2 : 1;
         private int BaseDepth => Type == FurnitureType.Bed ? 2 : 1;
 
         public int Width => Rotation % 2 == 0 ? BaseWidth : BaseDepth;
@@ -32,7 +34,8 @@ namespace EstateEmpire.Core
 
         /// <summary>Height in metres, for the later 3D view.</summary>
         public float Height =>
-            Type == FurnitureType.Fridge || Type == FurnitureType.Shower ? 2f
+            Type == FurnitureType.Fridge || Type == FurnitureType.Shower
+                || Type == FurnitureType.Bookshelf || Type == FurnitureType.Wardrobe ? 2f
             : Type == FurnitureType.Stove || Type == FurnitureType.Sofa
                 || Type == FurnitureType.TV ? 0.9f
             : 0.6f;
@@ -62,6 +65,9 @@ namespace EstateEmpire.Core
                 case FurnitureType.Fridge: return "A kitchen needs one.\nSilent; can break.";
                 case FurnitureType.Counter: return "A café needs one.\nNoisy while it is open.";
                 case FurnitureType.Junk: return "Rubbish. Free to throw out.";
+                case FurnitureType.Bookshelf: return "Books make a home.\n+3 happiness.";
+                case FurnitureType.Wardrobe: return "Room for clothes.\n+3 happiness.";
+                case FurnitureType.Desk: return "A design studio needs two.\nQuiet talk while open.";
                 case FurnitureType.TV: return "+5 happiness with a seat in front.\nHeard in the evenings.";
                 case FurnitureType.DrumKit: return "Very loud when played.";
                 case FurnitureType.StreamDesk: return "Very loud while streaming.";
@@ -119,6 +125,7 @@ namespace EstateEmpire.Core
                 for (int y = item.Y; y < item.Y + item.Depth; y++)
                 {
                     if (At(grid, x, y) != null) return "Something is already there";
+                    if (grid.Stairs.Contains((x, y))) return "The stairs are there";
                     if (grid.GetDiagonal(x, y) != Diagonal.None) return "A diagonal wall is in the way";
                     if (map.RoomIndexAt(x, y, Side.North) != room) return "A wall is in the way";
                     if (Edges(x, y).Any(e => grid.GetOpening(e) == Opening.Door)) return "That would block a door";
@@ -132,14 +139,14 @@ namespace EstateEmpire.Core
         /// incomplete. Moving things inside the apartment and adding more is fine.
         /// </summary>
         public static bool TenantKeepsFurniture(FloorGrid before, FloorGrid after, RoomMap map, int id,
-            bool cafe = false)
+            bool cafe = false, bool studio = false)
         {
             int Count(FloorGrid g, FurnitureType type) =>
                 g.Furniture.Count(f => f.Type == type && g.GetUnit(f.X, f.Y, Side.North) == id);
 
             return before.Furniture.Where(f => f.Type != FurnitureType.Junk)
                     .All(f => Count(after, f.Type) >= Count(before, f.Type))
-                && Apartments.Problems(after, map, id, cafe).Count == 0;
+                && Apartments.Problems(after, map, id, cafe, studio).Count == 0;
         }
 
         /// <summary>True if a door in this wall piece would open into furniture.</summary>

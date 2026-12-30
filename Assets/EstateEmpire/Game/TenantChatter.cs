@@ -27,6 +27,10 @@ namespace EstateEmpire.Game
         {
             "One flat white!", "We're out of oat milk.", "Next, please!", "Lovely regulars here."
         };
+        private static readonly string[] Designer =
+        {
+            "Move it two pixels left.", "Who took the good ruler?", "Sketch number forty.", "It needs more air."
+        };
         private const int MostBubbles = 2;
         private static readonly string[][] Conversations =
         {
@@ -92,6 +96,7 @@ namespace EstateEmpire.Game
         // Half the time about their home, otherwise anything.
         private static string Pick(FloorGrid grid, Tenancy tenancy, int id, bool complete)
         {
+            if (tenancy.IsStudio(id)) return Any(Designer);
             if (tenancy.IsBusiness(id)) return Any(Barista);
             if (Random.value < 0.5f) return Any(Random_);
 

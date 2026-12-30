@@ -12,10 +12,26 @@ namespace EstateEmpire.Core
         public const int FirstApartment = 4; // inner left, bottom
 
         public const int Floors = 3;
-        public const int ApartmentsPerFloor = 10;
+        public const int ApartmentsPerFloor = 10; // as the building starts; the player can make more
 
-        /// <summary>0 is the ground floor. Apartments 1 to 10 are there, 11 to 20 above, and so on.</summary>
-        public static int FloorOf(int apartment) => (apartment - 1) / ApartmentsPerFloor;
+        /// <summary>
+        /// 0 is the ground floor. Apartments 1 to 10 are there, 11 to 20 above, 21 to 30 on top.
+        /// Later numbers take turns: 31 on the ground floor, 32 above, 33 on top, 34 on the ground.
+        /// </summary>
+        public static int FloorOf(int apartment) => apartment <= Floors * ApartmentsPerFloor
+            ? (apartment - 1) / ApartmentsPerFloor
+            : (apartment - Floors * ApartmentsPerFloor - 1) % Floors;
+
+        /// <summary>The lowest unused apartment number that belongs to this floor.</summary>
+        public static int NewId(FloorGrid grid, int floor)
+        {
+            List<int> used = Apartments.Ids(grid);
+            for (int id = floor * ApartmentsPerFloor + 1; id <= (floor + 1) * ApartmentsPerFloor; id++)
+                if (!used.Contains(id)) return id;
+            int extra = Floors * ApartmentsPerFloor + 1 + floor;
+            while (used.Contains(extra)) extra += Floors;
+            return extra;
+        }
 
         // The same two places on every floor.
         private static readonly (int x, int y)[] StairSquares = { (3, 17), (31, 17) };
@@ -106,22 +122,71 @@ namespace EstateEmpire.Core
             }
         }
 
-        // The common corner: the central hall, furnished by the player once it is bought.
-        public const int CornerPrice = 400;
-        public const int CornerNeedsApartments = 2; // stands in for the other owners agreeing
+        // A corridor is bought floor by floor; a common zone painted in it is where people meet.
+        public const int CorridorPrice = 400;
+        public const int CorridorNeedsApartments = 2; // on that floor
 
-        /// <summary>True for a whole square of the central hall, where common furniture can go.</summary>
-        public static bool InHall(FloorGrid g, int x, int y) =>
-            x >= 12 && x < 23 && y >= 14 && y < 20 && x < g.Width && y < g.Height
-            && Enumerable.Range(0, 4).All(s => g.GetUnit(x, y, (Side)s) == 0);
+        /// <summary>A whole square that is inside the walls and in no apartment.</summary>
+        public static bool InCorridor(FloorGrid g, RoomMap map, int x, int y) =>
+            x >= 0 && y >= 0 && x < g.Width && y < g.Height
+            && Enumerable.Range(0, 4).All(s =>
+                g.GetUnit(x, y, (Side)s) == 0 && map.RoomIndexAt(x, y, (Side)s) >= 0);
 
-        /// <summary>The same for one quarter, so that squares cut by a diagonal count too.</summary>
-        public static bool InHallQuarter(FloorGrid g, int x, int y, Side side) =>
-            x >= 12 && x < 23 && y >= 14 && y < 20 && x < g.Width && y < g.Height
-            && g.GetUnit(x, y, side) == 0;
+        /// <summary>A whole square of corridor painted as a common zone.</summary>
+        public static bool InCommon(FloorGrid g, int x, int y) =>
+            x >= 0 && y >= 0 && x < g.Width && y < g.Height
+            && Enumerable.Range(0, 4).All(s =>
+                g.GetUnit(x, y, (Side)s) == 0 && g.GetZone(x, y, (Side)s) == Zone.Common);
+
+        /// <summary>Every apartment on the floor and its corridor belong to the player.</summary>
+        public static bool OwnsFloor(FloorGrid g, bool corridorOwned, ICollection<int> owned) =>
+            corridorOwned && Apartments.Ids(g).All(owned.Contains);
+
+        /// <summary>Nothing outside the walls belongs to an apartment or a zone.</summary>
+        public static void ClearOutside(FloorGrid g, RoomMap map)
+        {
+            for (int x = 0; x < g.Width; x++)
+                for (int y = 0; y < g.Height; y++)
+                    for (int s = 0; s < 4; s++)
+                        if (map.RoomIndexAt(x, y, (Side)s) < 0)
+                        {
+                            g.SetUnit(x, y, (Side)s, 0);
+                            g.SetZone(x, y, (Side)s, Zone.None);
+                        }
+        }
 
         /// <summary>
-        /// Squares where people meet: each seat in the hall, and the free squares beside a
+        /// Why a change to the outer walls or corridor of an owned floor is not allowed, or null.
+        /// above is the floor on top of it, or null for the top floor.
+        /// </summary>
+        public static string WhyNotExtend(FloorGrid before, FloorGrid after, FloorGrid above)
+        {
+            RoomMap old = RoomDetector.Detect(before), now = RoomDetector.Detect(after);
+            foreach (var (x, y) in after.Stairs)
+                for (int s = 0; s < 4; s++)
+                    if (after.GetUnit(x, y, (Side)s) != 0
+                        || (old.RoomIndexAt(x, y, (Side)s) >= 0 && now.RoomIndexAt(x, y, (Side)s) < 0))
+                        return "The stairs must stay inside the corridor";
+
+            if (above != null)
+            {
+                RoomMap upper = RoomDetector.Detect(above);
+                for (int x = 0; x < after.Width; x++)
+                    for (int y = 0; y < after.Height; y++)
+                        for (int s = 0; s < 4; s++)
+                            if (old.RoomIndexAt(x, y, (Side)s) >= 0 && now.RoomIndexAt(x, y, (Side)s) < 0
+                                && upper.RoomIndexAt(x, y, (Side)s) >= 0)
+                                return "Something upstairs rests on that. Build the new walls first";
+            }
+            return null;
+        }
+
+        /// <summary>True if the edit would leave furniture standing outside the walls.</summary>
+        public static bool LeavesFurnitureOutside(FloorGrid after, RoomMap map) =>
+            after.Furniture.Any(f => map.RoomIndexAt(f.X, f.Y, Side.North) < 0);
+
+        /// <summary>
+        /// Squares where people meet: each seat in a common zone, and the free squares beside a
         /// coffee machine there. Tables are never one.
         /// </summary>
         public static List<(int x, int y)> MeetingSpots(FloorGrid g)
@@ -129,28 +194,20 @@ namespace EstateEmpire.Core
             var spots = new List<(int x, int y)>();
             foreach (Furniture f in g.Furniture)
             {
-                if (!InHall(g, f.X, f.Y)) continue;
+                if (!InCommon(g, f.X, f.Y)) continue;
                 if (f.Type == FurnitureType.Chair || f.Type == FurnitureType.Sofa || f.Type == FurnitureType.Bench)
                     for (int x = f.X; x < f.X + f.Width; x++)
                         for (int y = f.Y; y < f.Y + f.Depth; y++)
                             spots.Add((x, y));
                 else if (f.Type == FurnitureType.Coffee)
                     foreach (var (x, y) in new[] { (f.X + 1, f.Y), (f.X - 1, f.Y), (f.X, f.Y + 1), (f.X, f.Y - 1) })
-                        if (InHall(g, x, y) && FurnitureRules.At(g, x, y) == null) spots.Add((x, y));
+                        if (InCommon(g, x, y) && FurnitureRules.At(g, x, y) == null) spots.Add((x, y));
             }
             return spots.Distinct().ToList();
         }
 
         /// <summary>Tenants are happier when two people have somewhere to meet.</summary>
         public static bool HasCorner(FloorGrid g) => MeetingSpots(g).Count >= 2;
-
-        /// <summary>The furniture that comes with buying the corner.</summary>
-        public static void FurnishCorner(FloorGrid g)
-        {
-            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 15, 2));
-            g.AddFurniture(new Furniture(FurnitureType.Table, 17, 16, 0));
-            g.AddFurniture(new Furniture(FurnitureType.Chair, 17, 17, 0));
-        }
 
         /// <summary>The neighbour takes everything when the apartment is sold.</summary>
         public static void MoveOut(FloorGrid g, int id)
@@ -161,7 +218,7 @@ namespace EstateEmpire.Core
 
         /// <summary>True if the edit changed nothing outside what the player owns.</summary>
         public static bool OnlyOwnChanged(FloorGrid before, FloorGrid after, ICollection<int> owned,
-            bool cornerOwned = false)
+            bool corridorOwned = false)
         {
             bool Mine(int x, int y, Side side) =>
                 x >= 0 && y >= 0 && x < before.Width && y < before.Height
@@ -173,6 +230,11 @@ namespace EstateEmpire.Core
             for (int x = 0; x <= before.Width; x++)
                 for (int y = 0; y <= before.Height; y++)
                 {
+                    // A wall may be lined from either side: it changes no layout.
+                    if (x < before.Width && !Mine(x, y - 1, Side.North) && !Mine(x, y, Side.South)
+                        && before.IsSoundproof(new Edge(true, x, y)) != after.IsSoundproof(new Edge(true, x, y))) return false;
+                    if (y < before.Height && !Mine(x - 1, y, Side.East) && !Mine(x, y, Side.West)
+                        && before.IsSoundproof(new Edge(false, x, y)) != after.IsSoundproof(new Edge(false, x, y))) return false;
                     if (x < before.Width && !(Mine(x, y - 1, Side.North) && Mine(x, y, Side.South))
                         && !SameEdge(new Edge(true, x, y))) return false;
                     if (y < before.Height && !(Mine(x - 1, y, Side.East) && Mine(x, y, Side.West))
@@ -204,7 +266,7 @@ namespace EstateEmpire.Core
                 .Concat(after.Furniture.Where(f => !old.Contains(Name(f))))
                 .All(f => Enumerable.Range(f.X, f.Width).All(x =>
                     Enumerable.Range(f.Y, f.Depth).All(y =>
-                        Square(x, y) || (cornerOwned && InHall(before, x, y)))));
+                        Square(x, y) || (corridorOwned && InCorridor(before, oldRooms, x, y)))));
         }
     }
 
@@ -232,6 +294,7 @@ namespace EstateEmpire.Core
             owned = new List<int>();
             foreach (string part in lines[1].Substring(6).Split(','))
             {
+                if (part.Length == 0) continue; // every apartment was removed
                 if (!int.TryParse(part, out int id)) throw new FormatException("Bad apartment number.");
                 owned.Add(id);
             }
@@ -251,8 +314,26 @@ namespace EstateEmpire.Core
                 foreach (var square in Career.Floor(0).Stairs) floors[0].Stairs.Add(square);
                 for (int i = 1; i < Career.Floors; i++) floors[i] = Career.Floor(i);
             }
-            // Saves from before the corner was recorded: its furniture shows it was bought.
-            if (Career.HasCorner(floors[0])) tenancy.CornerOwned = true;
+            OpenOldCorner(floors[0], tenancy);
+        }
+
+        // Older saves had a bought common corner in the middle of the ground floor. It becomes an
+        // owned corridor with a common zone painted where the corner was.
+        private static void OpenOldCorner(FloorGrid g, Tenancy tenancy)
+        {
+            bool Hall(int x, int y) => x >= 12 && x < 23 && y >= 14 && y < 20;
+            bool furnished = !tenancy.HasCorridor(0) && g.Furniture.Count(f =>
+                (f.Type == FurnitureType.Chair || f.Type == FurnitureType.Sofa || f.Type == FurnitureType.Bench)
+                && Hall(f.X, f.Y) && g.GetUnit(f.X, f.Y, Side.North) == 0) >= 2;
+            if (!tenancy.HadCorner && !furnished) return;
+
+            tenancy.OwnCorridor(0);
+            RoomMap map = RoomDetector.Detect(g);
+            for (int x = 0; x < g.Width; x++)
+                for (int y = 0; y < g.Height; y++)
+                    for (int s = 0; s < 4; s++)
+                        if (Hall(x, y) && g.GetUnit(x, y, (Side)s) == 0 && map.RoomIndexAt(x, y, (Side)s) >= 0)
+                            g.SetZone(x, y, (Side)s, Zone.Common);
         }
     }
 }

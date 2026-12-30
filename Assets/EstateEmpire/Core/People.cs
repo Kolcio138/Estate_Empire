@@ -23,12 +23,15 @@ namespace EstateEmpire.Core
 
         public readonly int OpenFrom, CloseAt, Workers; // businesses only
         public bool IsBusiness => Workers > 0;
+        public readonly bool IsStudio; // a design studio; also a business
+        public readonly Topic? Needs; // only applies once this is researched
         public string Hours => OpenFrom.ToString("00") + ":00 to " + CloseAt.ToString("00") + ":00";
 
         private Person(string name, string job, Demand demand, int extra, Lifestyle lifestyle,
             string quote, int stayMonths = 0, bool fussy = false, Sound sound = Sound.Ordinary,
             int loudFrom = -1, int loudHours = 1, FurnitureType? brings = null,
-            int openFrom = 0, int closeAt = 0, int workers = 0)
+            int openFrom = 0, int closeAt = 0, int workers = 0, bool studio = false,
+            Topic? needs = null)
         {
             Name = name;
             Job = job;
@@ -45,6 +48,8 @@ namespace EstateEmpire.Core
             OpenFrom = openFrom;
             CloseAt = closeAt;
             Workers = workers;
+            IsStudio = studio;
+            Needs = needs;
         }
 
         public const int SpaceWanted = 49; // square metres
@@ -63,6 +68,17 @@ namespace EstateEmpire.Core
             Cafe("Sowa", "late café", 750, 14, 23, 3, "We open when others wind down."),
             Cafe("Kostka", "board game café", 650, 12, 22, 2, "Dice on every table."),
             Cafe("Szpilka", "study café", 350, 9, 18, 1, "Laptops and low voices."),
+        };
+
+        private static Person Studio(string name, int extra, string quote) =>
+            new Person(name, "design studio", Demand.None, extra, Lifestyle.Normal, quote,
+                openFrom: 9, closeAt: 17, workers: 2, studio: true);
+
+        public static IReadOnlyList<Person> Studios => new[]
+        {
+            Studio("Kreska", 200, "We draw, we test, we draw again."),
+            Studio("Modul", 250, "Everything fits if you measure it."),
+            Studio("Pion", 150, "Small team, long coffee."),
         };
 
         // Built anew on each request, so nothing is kept between presses of Play.
@@ -119,6 +135,17 @@ namespace EstateEmpire.Core
             new Person("Elena", "visiting researcher", Demand.Table, 250, Lifestyle.Normal, "My project runs for five months.", stayMonths: 5),
             new Person("Marek", "bridge engineer", Demand.None, 150, Lifestyle.Workaholic, "I'm here until the bridge is done.", stayMonths: 4),
             new Person("Sofia", "exchange student", Demand.None, 100, Lifestyle.Normal, "Just for the semester!", stayMonths: 5),
+
+            // Researched: professionals.
+            new Person("Tadeusz", "surgeon", Demand.SofaAndTable, 600, Lifestyle.Workaholic, "I expect everything to work.", fussy: true, sound: Sound.LightSleeper, needs: Topic.Professionals),
+            new Person("Izabela", "consultant", Demand.SofaAndTable, 550, Lifestyle.Workaholic, "Good address, good furniture.", needs: Topic.Professionals),
+            new Person("Mateusz", "data scientist", Demand.Table, 500, Lifestyle.Normal, "A big table and some calm.", needs: Topic.Professionals),
+            new Person("Helena", "notary", Demand.Space, 650, Lifestyle.Normal, "I need room to breathe.", fussy: true, needs: Topic.Professionals),
+
+            // Researched: musicians.
+            new Person("Antoni", "jazz drummer", Demand.Space, 550, Lifestyle.Nighter, "I'll try to keep it soft. No promises.", sound: Sound.Noisy, loudFrom: 16, loudHours: 3, brings: FurnitureType.DrumKit, needs: Topic.Musicians),
+            new Person("Klara", "singer", Demand.Sofa, 500, Lifestyle.Unemployed, "Scales every morning.", sound: Sound.Noisy, loudFrom: 10, loudHours: 2, brings: FurnitureType.Speaker, needs: Topic.Musicians),
+            new Person("Oskar", "music producer", Demand.Table, 550, Lifestyle.Nighter, "The bass is the point.", sound: Sound.Noisy, loudFrom: 17, loudHours: 3, brings: FurnitureType.StreamDesk, needs: Topic.Musicians),
         };
 
         // Two copies of the same person are equal, because the list is rebuilt each time.
@@ -128,7 +155,7 @@ namespace EstateEmpire.Core
             ? ReferenceEquals(b, null) : a.Equals(b);
         public static bool operator !=(Person a, Person b) => !(a == b);
 
-        public static Person Find(string name) => All.Concat(Businesses).FirstOrDefault(p => p.Name == name);
+        public static Person Find(string name) => All.Concat(Businesses).Concat(Studios).FirstOrDefault(p => p.Name == name);
 
         public string Wants => Demand == Demand.Table ? "a table"
             : Demand == Demand.Sofa ? "a sofa"

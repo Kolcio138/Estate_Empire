@@ -10,6 +10,33 @@ namespace EstateEmpire.Core
         public const int DiagonalWall = 30;
         public const int Door = 100;
         public const int Window = 80;
+        public const int Soundproof = 40; // on top of a wall
+        public const int LandTile = 125; // new floor space on the ground
+        public const int OverFloorTile = 100; // new floor space upstairs, over a room below
+        public const int OverAirTile = 200; // new floor space with nothing under it
+
+        /// <summary>
+        /// The price of floor space: tiles newly inside the walls, minus half for tiles given up.
+        /// below is null on the ground floor; upstairs the price depends on what is under the tile.
+        /// </summary>
+        public static int Space(FloorGrid below, FloorGrid before, FloorGrid after)
+        {
+            RoomMap under = below == null ? null : RoomDetector.Detect(below),
+                old = RoomDetector.Detect(before), now = RoomDetector.Detect(after);
+            int added = 0, removed = 0; // in money per whole tile, one quarter at a time
+            for (int x = 0; x < after.Width; x++)
+                for (int y = 0; y < after.Height; y++)
+                    for (int s = 0; s < 4; s++)
+                    {
+                        bool was = old.RoomIndexAt(x, y, (Side)s) >= 0, inside = now.RoomIndexAt(x, y, (Side)s) >= 0;
+                        if (was == inside) continue;
+                        int tile = under == null ? LandTile
+                            : under.RoomIndexAt(x, y, (Side)s) >= 0 ? OverFloorTile : OverAirTile;
+                        if (inside) added += tile;
+                        else removed += tile;
+                    }
+            return added / 4 - removed / 8; // four quarters to a tile, half back
+        }
 
         public static int Of(FurnitureType type)
         {
@@ -23,6 +50,9 @@ namespace EstateEmpire.Core
                 case FurnitureType.Bed: return 300;
                 case FurnitureType.TV: return 350;
                 case FurnitureType.Counter: return 500;
+                case FurnitureType.Bookshelf: return 150;
+                case FurnitureType.Wardrobe: return 250;
+                case FurnitureType.Desk: return 220;
                 case FurnitureType.Sofa: return 400;
                 case FurnitureType.Table: return 200;
                 case FurnitureType.Chair: return 80;
@@ -36,16 +66,16 @@ namespace EstateEmpire.Core
         }
 
         /// <summary>The price of an edit: new things in full, minus half of what was removed.</summary>
-        public static int OfChange(FloorGrid before, FloorGrid after)
+        public static int OfChange(FloorGrid before, FloorGrid after, int wallDiscount = 0)
         {
-            Dictionary<string, int> old = Items(before), now = Items(after);
+            Dictionary<string, int> old = Items(before, wallDiscount), now = Items(after, wallDiscount);
             int added = now.Where(i => !old.ContainsKey(i.Key)).Sum(i => i.Value);
             int removed = old.Where(i => !now.ContainsKey(i.Key)).Sum(i => i.Value);
             return added - removed / 2;
         }
 
         // Everything that was paid for, with a name that says what and where.
-        private static Dictionary<string, int> Items(FloorGrid grid)
+        private static Dictionary<string, int> Items(FloorGrid grid, int off)
         {
             var items = new Dictionary<string, int>();
 
@@ -53,9 +83,10 @@ namespace EstateEmpire.Core
             {
                 if (!grid.HasWall(e)) return;
                 string at = e.Horizontal + " " + e.X + " " + e.Y;
-                items["wall " + at] = Wall;
+                items["wall " + at] = Wall * (100 - off) / 100;
+                if (grid.IsSoundproof(e)) items["sound " + at] = Soundproof * (100 - off) / 100;
                 Opening o = grid.GetOpening(e);
-                if (o != Opening.None) items[o + " " + at] = o == Opening.Door ? Door : Window;
+                if (o != Opening.None) items[o + " " + at] = (o == Opening.Door ? Door : Window) * (100 - off) / 100;
             }
 
             for (int x = 0; x <= grid.Width; x++)
@@ -67,9 +98,9 @@ namespace EstateEmpire.Core
 
                     Diagonal d = grid.GetDiagonal(x, y);
                     if (d == Diagonal.None) continue;
-                    items[d + " " + x + " " + y] = DiagonalWall;
+                    items[d + " " + x + " " + y] = DiagonalWall * (100 - off) / 100;
                     Opening o = grid.GetDiagonalOpening(x, y);
-                    if (o != Opening.None) items[o + " d " + x + " " + y] = o == Opening.Door ? Door : Window;
+                    if (o != Opening.None) items[o + " d " + x + " " + y] = (o == Opening.Door ? Door : Window) * (100 - off) / 100;
                 }
 
             foreach (Furniture f in grid.Furniture)

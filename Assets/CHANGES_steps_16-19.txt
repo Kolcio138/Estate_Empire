@@ -1,0 +1,30 @@
+Estate Empire - changes in steps 16 to 19
+
+How to install: commit your current version first, then copy the Assets folder into the
+project and replace files. This zip includes all four steps, so no other zip is needed.
+
+Step 16 - Corridors and building outwards
+- The corridor is bought per floor (400; needs 2 of your apartments on that floor).
+- A "Common" zone painted in your corridor replaces the old bought common corner.
+  Old saves are converted.
+- Owning every apartment and the corridor on a floor lets you build past the walls.
+- No limit on apartments per floor.
+- New floor space per tile: 125 on the ground, 100 upstairs over a room, 200 over air.
+
+Step 17 - Build menu
+- Four tabs: Structure, Rooms, Furniture, Blueprints. Furniture is sorted by room.
+
+Step 18 - Interface
+- Date, time and noise button moved to the top bar; small floor buttons on the map.
+- Right panel: Mine, For sale, Groups. Rows are coloured by status.
+- Tidier tenant card and applicant box.
+
+Step 19 - Reputation and research
+- Reputation from happy tenants; lost through unhappy tenants and ending leases.
+- Research window: money unlocks, reputation unlocks, timed studio research.
+- New: bookshelf, wardrobe, desk, soundproof walls, design studio, 7 new tenants,
+  3 studios.
+- Test code added to the console: bigrep (+30 reputation).
+
+Saves: older saves should load. A save made with this version will not open in older ones.
+Testing: logic tests and a code compile were run outside Unity only.

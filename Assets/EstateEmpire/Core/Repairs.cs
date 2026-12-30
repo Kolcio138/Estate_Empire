@@ -73,7 +73,7 @@ namespace EstateEmpire.Core
                 if (!IsOccupied(id) || DaysLived(id) <= DaysBeforeBreakdowns || BrokenIn(id).Count > 0) continue;
                 FloorGrid grid = gridOf(id);
                 uint n = Scramble(unchecked((uint)(id * 1000003 + Day)));
-                if (n % BreakOneIn != 0) continue;
+                if (n % (BreakOneIn * (Has(Topic.SturdyAppliances) ? 2 : 1)) != 0) continue;
                 List<FurnitureType> there = Breakable.Where(t => Present(grid, id, t)).ToList();
                 if (there.Count == 0) continue;
                 var item = (id, type: there[(int)(Scramble(n) % (uint)there.Count)]);

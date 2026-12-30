@@ -10,7 +10,7 @@ namespace EstateEmpire.Core
     public enum Opening { None, Door, Window }
 
     /// <summary>A use for part of a room. Needs no walls.</summary>
-    public enum Zone { None, Kitchen, Dining, Living }
+    public enum Zone { None, Kitchen, Dining, Living, Common }
 
     /// <summary>
     /// Wall data for one floor. x grows to the right, y grows upwards.
@@ -71,13 +71,17 @@ namespace EstateEmpire.Core
         public void SetHorizontalWall(int x, int y, bool present)
         {
             horizontal[x, y] = present;
-            if (!present) horizontalOpenings[x, y] = Opening.None;
+            if (present) return;
+            horizontalOpenings[x, y] = Opening.None;
+            soundproof.Remove((true, x, y));
         }
 
         public void SetVerticalWall(int x, int y, bool present)
         {
             vertical[x, y] = present;
-            if (!present) verticalOpenings[x, y] = Opening.None;
+            if (present) return;
+            verticalOpenings[x, y] = Opening.None;
+            soundproof.Remove((false, x, y));
         }
 
         public Zone GetZone(int x, int y, Side side) => zones[x, y, (int)side];
@@ -85,6 +89,17 @@ namespace EstateEmpire.Core
 
         public int GetUnit(int x, int y, Side side) => units[x, y, (int)side];
         public void SetUnit(int x, int y, Side side, int id) => units[x, y, (int)side] = id;
+
+        private readonly HashSet<(bool, int, int)> soundproof = new HashSet<(bool, int, int)>();
+
+        public bool IsSoundproof(Edge e) => soundproof.Contains((e.Horizontal, e.X, e.Y));
+
+        /// <summary>Does nothing if there is no wall to line.</summary>
+        public void SetSoundproof(Edge e, bool on)
+        {
+            if (on && HasWall(e)) soundproof.Add((e.Horizontal, e.X, e.Y));
+            else soundproof.Remove((e.Horizontal, e.X, e.Y));
+        }
 
         public bool HasWall(Edge e) => e.Horizontal ? horizontal[e.X, e.Y] : vertical[e.X, e.Y];
 

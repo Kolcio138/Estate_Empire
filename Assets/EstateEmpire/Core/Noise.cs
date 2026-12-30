@@ -58,6 +58,7 @@ namespace EstateEmpire.Core
     public static class Noise
     {
         public const int StepLoss = 1, WallLoss = 4, DoorLoss = 2, FloorLoss = 6;
+        public const int SoundproofLoss = 5, DeskTalk = 5; // extra through a lined wall
         public const int Cooking = 4, Water = 6, TvLevel = 6, Loud = 16;
         public const int CounterBase = 8, Customers = 7; // a counter adds one per worker
         public const int Tolerance = 4, LightTolerance = 1; // the most a sleeper ignores
@@ -132,6 +133,12 @@ namespace EstateEmpire.Core
             }
 
             // An open café: the counter, and people talking at each table.
+            if (who.Person.IsStudio)
+            {
+                foreach (Furniture desk in mine.Where(f => f.Type == FurnitureType.Desk))
+                    list.Add(new NoiseSource(floor, desk.X, desk.Y, DeskTalk, who.Id));
+                return list;
+            }
             if (who.Person.IsBusiness)
             {
                 Use(FurnitureType.Counter, CounterBase + who.Person.Workers);
@@ -227,7 +234,8 @@ namespace EstateEmpire.Core
                         if (nx < 0 || ny < 0 || nx >= width || ny >= height) return;
                         int loss = StepLoss;
                         if (g.HasWall(between))
-                            loss += g.GetOpening(between) == Opening.Door ? DoorLoss : WallLoss;
+                            loss += (g.GetOpening(between) == Opening.Door ? DoorLoss : WallLoss)
+                                + (g.IsSoundproof(between) ? SoundproofLoss : 0);
                         if (g.GetDiagonal(x, y) != Diagonal.None) loss += WallLoss / 2;
                         if (g.GetDiagonal(nx, ny) != Diagonal.None) loss += WallLoss / 2;
                         Reach(f, nx, ny, level - loss);

@@ -39,6 +39,14 @@ namespace EstateEmpire.Core
                     if (grid.HasVerticalWall(x, y))
                         text.Append($"v {x} {y} {grid.GetOpening(new Edge(false, x, y))}\n");
 
+            // Soundproofed wall pieces, after the walls they belong to.
+            for (int x = 0; x <= grid.Width; x++)
+                for (int y = 0; y <= grid.Height; y++)
+                {
+                    if (x < grid.Width && grid.IsSoundproof(new Edge(true, x, y))) text.Append($"p h {x} {y}\n");
+                    if (y < grid.Height && grid.IsSoundproof(new Edge(false, x, y))) text.Append($"p v {x} {y}\n");
+                }
+
             for (int x = 0; x < grid.Width; x++)
                 for (int y = 0; y < grid.Height; y++)
                 {
@@ -99,6 +107,15 @@ namespace EstateEmpire.Core
                     if (horizontal) grid.SetHorizontalWall(x, y, true);
                     else grid.SetVerticalWall(x, y, true);
                     grid.SetOpening(new Edge(horizontal, x, y), Value<Opening>(p[3]));
+                    break;
+                }
+                case "p":
+                {
+                    Expect(p, 4);
+                    bool horizontal = p[1] == "h";
+                    int x = Number(p[2], 0, horizontal ? grid.Width - 1 : grid.Width);
+                    int y = Number(p[3], 0, horizontal ? grid.Height : grid.Height - 1);
+                    grid.SetSoundproof(new Edge(horizontal, x, y), true);
                     break;
                 }
                 case "d":

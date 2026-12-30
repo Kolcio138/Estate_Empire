@@ -63,13 +63,16 @@ namespace EstateEmpire.Core
             return touched.Where(room => InRoom(grid, map, room).Count == 0).ToList();
         }
 
-        /// <summary>Makes one new apartment of the rooms. Returns its number, or 0 for none.</summary>
-        public static int Create(FloorGrid grid, RoomMap map, List<int> rooms)
+        /// <summary>
+        /// Makes one new apartment of the rooms. Returns its number, or 0 for none. Without a
+        /// wanted number it takes the lowest unused one.
+        /// </summary>
+        public static int Create(FloorGrid grid, RoomMap map, List<int> rooms, int wanted = 0)
         {
             if (rooms.Count == 0) return 0;
             List<int> used = Ids(grid);
-            int id = 1;
-            while (used.Contains(id)) id++;
+            int id = wanted > 0 ? wanted : 1;
+            while (wanted == 0 && used.Contains(id)) id++;
             foreach (int room in rooms) SetRoom(grid, map, room, id);
             return id;
         }
@@ -92,12 +95,13 @@ namespace EstateEmpire.Core
             }
         }
 
-        public const int CafeTables = 2, CafeChairs = 2;
+        public const int CafeTables = 2, CafeChairs = 2, StudioDesks = 2, StudioChairs = 2;
 
         /// <summary>What is missing. An empty list means the apartment is complete.</summary>
         public static List<string> Problems(FloorGrid grid, RoomMap map, int id,
-            bool cafe = false)
+            bool cafe = false, bool studio = false)
         {
+            cafe |= studio; // a studio is a business too: it needs a bathroom, not a home
             var problems = new List<string>();
             var owners = new List<List<int>>();
             for (int room = 0; room < map.Rooms.Count; room++) owners.Add(InRoom(grid, map, room));
@@ -117,9 +121,11 @@ namespace EstateEmpire.Core
                 : new[] { RoomClass.Bedroom, RoomClass.Bathroom, RoomClass.Kitchen };
             if (cafe)
             {
-                // Only what stands in a café room counts, so nothing can hide in the bathroom.
-                List<int> serving = mine.Where(r => grid.Classes.Get(map, r) == RoomClass.Cafe).ToList();
-                if (serving.Count == 0) problems.Add("Needs a café room");
+                // Only what stands in the right room counts, so nothing can hide in the bathroom.
+                RoomClass main = studio ? RoomClass.Studio : RoomClass.Cafe;
+                string word = studio ? "studio" : "café";
+                List<int> serving = mine.Where(r => grid.Classes.Get(map, r) == main).ToList();
+                if (serving.Count == 0) problems.Add("Needs a " + word + " room");
                 else
                 {
                     void Need(FurnitureType type, int count, string words)
@@ -128,9 +134,17 @@ namespace EstateEmpire.Core
                                 && serving.Contains(map.RoomIndexAt(f.X, f.Y, Side.North))) < count)
                             problems.Add(words);
                     }
-                    Need(FurnitureType.Counter, 1, "Café room needs a counter");
-                    Need(FurnitureType.Table, CafeTables, "Café room needs " + CafeTables + " tables");
-                    Need(FurnitureType.Chair, CafeChairs, "Café room needs " + CafeChairs + " chairs");
+                    if (studio)
+                    {
+                        Need(FurnitureType.Desk, StudioDesks, "Studio room needs " + StudioDesks + " desks");
+                        Need(FurnitureType.Chair, StudioChairs, "Studio room needs " + StudioChairs + " chairs");
+                    }
+                    else
+                    {
+                        Need(FurnitureType.Counter, 1, "Café room needs a counter");
+                        Need(FurnitureType.Table, CafeTables, "Café room needs " + CafeTables + " tables");
+                        Need(FurnitureType.Chair, CafeChairs, "Café room needs " + CafeChairs + " chairs");
+                    }
                 }
             }
 

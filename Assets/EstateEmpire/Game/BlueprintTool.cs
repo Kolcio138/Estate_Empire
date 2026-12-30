@@ -145,8 +145,11 @@ namespace EstateEmpire.Game
             RoomMap map = RoomDetector.Detect(trial);
             trial.Classes.Prune(map);
             Apartments.Normalize(trial, map);
-            previewRefusal = Refusal(FloorPlanFile.Read(before), trial, map);
-            previewCost = Costs.OfChange(FloorPlanFile.Read(before), trial);
+            FloorGrid old = FloorPlanFile.Read(before);
+            bool mine = WholeFloorOwned(old);
+            if (mine) Career.ClearOutside(trial, map);
+            previewRefusal = Refusal(old, trial, map, mine);
+            previewCost = BuildCost(old, trial, out _);
             if (previewRefusal == null && previewCost > tenancy.Money) previewRefusal = "Not enough money";
         }
 

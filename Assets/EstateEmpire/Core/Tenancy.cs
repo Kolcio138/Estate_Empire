@@ -32,6 +32,7 @@ namespace EstateEmpire.Core
             yield return $"money {Day} {Money}";
             foreach (int f in corridors.OrderBy(f => f)) yield return $"corridor {f}";
             foreach (string line in ResearchLines()) yield return line;
+            foreach (string line in StaffLines()) yield return line;
             foreach (int g in Groups) yield return $"group {g} {(AutoRepairOn(g) ? 1 : 0)}";
             foreach (var m in groupOf.OrderBy(m => m.Key)) yield return $"member {m.Key} {m.Value}";
             foreach (var b in broken.OrderBy(b => b.Key)) yield return $"broken {b.Key.id} {(int)b.Key.type} {b.Value}";
@@ -53,7 +54,7 @@ namespace EstateEmpire.Core
                 string[] p = line.Split(' ');
                 bool named = p[0] == "tenant" && p.Length == 8;
                 // These lines hold names as well as numbers.
-                if (!first && t.LoadResearch(p)) continue;
+                if (!first && (t.LoadResearch(p) || t.LoadStaff(p))) continue;
                 var n = new int[p.Length];
                 for (int i = 1; i < p.Length; i++)
                     if (!(named && i == 2) && !int.TryParse(p[i], out n[i]))
@@ -138,13 +139,6 @@ namespace EstateEmpire.Core
         }
 
         public bool IsBusiness(int id) => Tenant(id)?.IsBusiness == true;
-        public bool IsStudio(int id) => Tenant(id)?.IsStudio == true;
-        public bool IsCafe(int id) => IsBusiness(id) && !IsStudio(id);
-
-        /// <summary>Design studios asking for this unit. None until they are researched.</summary>
-        public List<Person> StudioApplicants() => !Has(Topic.DesignStudio) ? new List<Person>()
-            : Person.Studios.Where(p => !tenants.Values.Contains(p)).ToList();
-
         /// <summary>What this person offers today.</summary>
         public int Asking(FloorGrid grid, int id, Person person) =>
             Offer(grid, id, person) * (Has(Topic.Marketing) ? 100 + MarketingBonus : 100) / 100
@@ -157,8 +151,8 @@ namespace EstateEmpire.Core
         /// <summary>Why this person cannot move in now, or null if they can.</summary>
         public string WhyNotAccept(FloorGrid grid, int id, Person person, bool complete) =>
             IsOccupied(id) ? "Someone lives there"
-            : !complete ? (person.IsStudio ? "Finish the studio first"
-                : person.IsBusiness ? "Finish the café first" : "Finish the apartment first")
+            : IsStudio(id) ? "That is your studio"
+            : !complete ? (person.IsBusiness ? "Finish the café first" : "Finish the apartment first")
             : BrokenIn(id).Count > 0 ? "Repair what is broken first"
             : !Happiness.Meets(grid, id, person) ? "Needs " + person.Wants
             : person.Brings is FurnitureType thing && Belongings.FindSpot(grid, id, thing) == null
@@ -168,8 +162,7 @@ namespace EstateEmpire.Core
         /// <summary>Lets the apartment to an applicant. Rent is paid from the next day.</summary>
         public bool Accept(FloorGrid grid, int id, Person person, bool complete)
         {
-            if (WhyNotAccept(grid, id, person, complete) != null || !(person.IsStudio ? StudioApplicants()
-                    : person.IsBusiness ? BusinessApplicants(id) : Applicants(grid, id)).Contains(person))
+            if (WhyNotAccept(grid, id, person, complete) != null || !(person.IsBusiness ? BusinessApplicants(id) : Applicants(grid, id)).Contains(person))
                 return false;
             Restore(id, person, Asking(grid, id, person), 0, Happiness.Score(grid, id, person, complete), 0, 0);
             if (person.Brings is FurnitureType thing)
@@ -227,6 +220,7 @@ namespace EstateEmpire.Core
         public void Forget(int id)
         {
             EndLease(id);
+            CloseStudio(id);
             SetGroup(id, 0);
             foreach (FurnitureType type in BrokenIn(id)) broken.Remove((id, type));
         }
@@ -261,6 +255,7 @@ namespace EstateEmpire.Core
                     ChangeReputation(moods[id] >= HappyMood ? 1 : moods[id] < UnhappyBelow ? -1 : 0);
             }
             ChangeReputation(-LeftUnhappy * unhappy.Count);
+            PayStaff();
             Study();
             foreach (int id in unhappy.Concat(finished).ToList()) EndLease(id);
         }

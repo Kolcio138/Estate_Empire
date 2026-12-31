@@ -30,26 +30,89 @@ namespace EstateEmpire.Tests
             Assert.That(t.Reputation, Is.EqualTo(12));
         }
 
-        [Test]
-        public void StudioResearchNeedsALetStudioAndTakesDays()
-        {
-            Tenancy without = With(0, 0, "research DesignStudio");
-            Assert.That(without.Research(Topic.Marketing), Is.EqualTo(false));
+        // Money, and research already done, with one studio in unit 2.
+        private static Tenancy Studio(int money, params string[] lines) =>
+            With(money, 0, new[] { "research DesignStudio", "studio 2" }.Concat(lines).ToArray());
 
-            Tenancy t = With(0, 0, "research DesignStudio", "tenant 2 Kreska 800 0 80 0 0");
-            Assert.That(t.Research(Topic.Marketing), Is.EqualTo(true));
-            Assert.That(t.Has(Topic.Marketing), Is.EqualTo(false));
-            for (int day = 0; day < 10; day++) t.NextDay(_ => 80, out _, out _);
-            Assert.That(t.Has(Topic.Marketing), Is.EqualTo(true));
-            Assert.That(t.Studying == null, Is.EqualTo(true));
+        private static void Days(Tenancy t, int count)
+        {
+            for (int day = 0; day < count; day++) t.NextDay(_ => 80, out _, out _);
         }
 
         [Test]
-        public void StudyWaitsWhileNoStudioIsLet()
+        public void StudioResearchNeedsADesignerAndSkillSetsThePace()
         {
-            Tenancy t = With(0, 0, "research DesignStudio", "studying Marketing 3");
-            for (int day = 0; day < 5; day++) t.NextDay(_ => 80, out _, out _);
-            Assert.That(t.DaysLeft, Is.EqualTo(3));
+            Tenancy t = Studio(10000);
+            Assert.That(t.Research(Topic.Marketing), Is.EqualTo(false));
+            t.Hire(2, Designer.Find("Ada")); // skill 2: the plain pace
+            Assert.That(t.Research(Topic.Marketing), Is.EqualTo(true));
+            Assert.That(t.DaysLeft, Is.EqualTo(10));
+            t.Hire(2, Designer.Find("Celina")); // skill 3
+            Assert.That(t.DaysLeft, Is.EqualTo(7)); // not 4: the second adds less
+            Days(t, 6);
+            Assert.That(t.Has(Topic.Marketing), Is.EqualTo(false));
+            Days(t, 1);
+            Assert.That(t.Has(Topic.Marketing), Is.EqualTo(true));
+        }
+
+        [Test]
+        public void EveryStudioCounts()
+        {
+            Tenancy t = Studio(10000, "studio 3");
+            t.Hire(2, Designer.Find("Ada"));
+            t.Hire(3, Designer.Find("Borys"));
+            Assert.That(t.ResearchPower, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void EachDesignerNeedsASeat()
+        {
+            Tenancy t = Studio(10000);
+            t.Seats = _ => 1;
+            Assert.That(t.Hire(2, Designer.Find("Ada")), Is.EqualTo(true));
+            Assert.That(t.Hire(2, Designer.Find("Borys")), Is.EqualTo(false));
+            t.Seats = _ => 0;
+            Assert.That(t.ResearchPower, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void WagesArePaidMonthlyAndUnpaidDesignersStopThenLeave()
+        {
+            Tenancy paid = Studio(1000);
+            paid.Hire(2, Designer.Find("Ada"));
+            Days(paid, 7);
+            Assert.That(paid.Money, Is.EqualTo(600));
+
+            Tenancy broke = Studio(0);
+            broke.Hire(2, Designer.Find("Ada"));
+            Days(broke, 7);
+            Assert.That(broke.ResearchPower, Is.EqualTo(0));
+            Assert.That(broke.StaffOf(2).Count, Is.EqualTo(1));
+            Days(broke, 7);
+            Assert.That(broke.StaffOf(2).Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void StudiosAndStaffAreSaved()
+        {
+            Tenancy t = Studio(10000);
+            t.Hire(2, Designer.Find("Gosia"));
+            t.Research(Topic.Marketing);
+            Days(t, 2);
+            Tenancy loaded = Tenancy.Load(t.SaveLines().ToList());
+            Assert.That(loaded.IsStudio(2), Is.EqualTo(true));
+            Assert.That(loaded.StaffOf(2).Single().Days, Is.EqualTo(2));
+            Assert.That(loaded.WorkLeft, Is.EqualTo(t.WorkLeft));
+            Assert.That(loaded.DaysLeft, Is.EqualTo(6));
+        }
+
+        [Test]
+        public void AStudioOnceLetBecomesYourOwn()
+        {
+            Tenancy t = With(0, 0, "tenant 2 Kreska 800 3 80 0 2400", "studying Marketing 3");
+            Assert.That(t.IsStudio(2), Is.EqualTo(true));
+            Assert.That(t.IsOccupied(2), Is.EqualTo(false));
+            Assert.That(t.WorkLeft, Is.EqualTo(6));
         }
 
         [Test]
@@ -70,11 +133,11 @@ namespace EstateEmpire.Tests
         [Test]
         public void ResearchIsSaved()
         {
-            Tenancy t = With(5, 7, "research Soundproofing", "studying ComfortDesign 4");
+            Tenancy t = With(5, 7, "research Soundproofing", "project ComfortDesign 4");
             Tenancy loaded = Tenancy.Load(t.SaveLines().ToList());
             Assert.That(loaded.Reputation, Is.EqualTo(7));
             Assert.That(loaded.Has(Topic.Soundproofing), Is.EqualTo(true));
-            Assert.That(loaded.DaysLeft, Is.EqualTo(4));
+            Assert.That(loaded.WorkLeft, Is.EqualTo(4));
         }
 
         [Test]

@@ -70,7 +70,10 @@ namespace EstateEmpire.Core
 
         public static List<Resident> Residents(Tenancy tenancy) =>
             tenancy.Occupied.OrderBy(id => id).Select(id => Living(id, tenancy.Tenant(id),
-                tenancy.Day - tenancy.DaysLived(id))).ToList();
+                    tenancy.Day - tenancy.DaysLived(id)))
+                .Concat(tenancy.Studios.Where(id => tenancy.Working(id).Count > 0)
+                    .Select(id => Living(id, Person.StudioUse, 0)))
+                .ToList();
 
         public static Resident Living(int id, Person person, int movedInDay) =>
             new Resident(id, person, person.IsBusiness

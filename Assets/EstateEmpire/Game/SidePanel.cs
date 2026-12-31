@@ -155,6 +155,7 @@ namespace EstateEmpire.Game
         // Red needs repair, green is let, yellow is unfinished, white is waiting for someone.
         private Color StatusColor(int id) =>
             tenancy.BrokenIn(id).Count > 0 ? new Color(1f, 0.55f, 0.5f)
+            : tenancy.IsStudio(id) ? new Color(0.55f, 0.8f, 1f)
             : tenancy.IsOccupied(id) ? new Color(0.6f, 1f, 0.65f)
             : !complete.Contains(id) ? new Color(1f, 0.85f, 0.45f)
             : Color.white;

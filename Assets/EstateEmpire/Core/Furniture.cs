@@ -67,7 +67,7 @@ namespace EstateEmpire.Core
                 case FurnitureType.Junk: return "Rubbish. Free to throw out.";
                 case FurnitureType.Bookshelf: return "Books make a home.\n+3 happiness.";
                 case FurnitureType.Wardrobe: return "Room for clothes.\n+3 happiness.";
-                case FurnitureType.Desk: return "A design studio needs two.\nQuiet talk while open.";
+                case FurnitureType.Desk: return "One designer works at each,\nwith a chair.";
                 case FurnitureType.TV: return "+5 happiness with a seat in front.\nHeard in the evenings.";
                 case FurnitureType.DrumKit: return "Very loud when played.";
                 case FurnitureType.StreamDesk: return "Very loud while streaming.";

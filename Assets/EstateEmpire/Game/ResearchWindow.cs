@@ -39,11 +39,11 @@ namespace EstateEmpire.Game
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(item.Name + "  —  " + item.Effect, GUILayout.Width(300));
                     string why = tenancy.WhyNotResearch(item.Topic);
-                    string text = why == "In progress" ? tenancy.DaysLeft + " days left"
-                            + (tenancy.StudioLet ? "" : " (paused)")
+                    string text = why == "In progress"
+                            ? (tenancy.ResearchPower == 0 ? "Paused" : tenancy.DaysLeft + " days left")
                         : why ?? (item.Price == Price.Money ? "Research  " + item.Amount
                             : item.Price == Price.Reputation ? "Unlock"
-                            : "Start  (" + item.Amount + " days)");
+                            : "Start  (" + tenancy.DaysFor(item.Amount * Tenancy.WorkPerDay) + " days)");
                     GUI.enabled = why == null;
                     if (GUILayout.Button(text)) chosen = item.Topic;
                     GUI.enabled = true;

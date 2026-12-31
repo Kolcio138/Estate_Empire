@@ -95,7 +95,7 @@ namespace EstateEmpire.Core
             }
         }
 
-        public const int CafeTables = 2, CafeChairs = 2, StudioDesks = 2, StudioChairs = 2;
+        public const int CafeTables = 2, CafeChairs = 2, StudioDesks = 1, StudioChairs = 1;
 
         /// <summary>What is missing. An empty list means the apartment is complete.</summary>
         public static List<string> Problems(FloorGrid grid, RoomMap map, int id,
@@ -136,8 +136,8 @@ namespace EstateEmpire.Core
                     }
                     if (studio)
                     {
-                        Need(FurnitureType.Desk, StudioDesks, "Studio room needs " + StudioDesks + " desks");
-                        Need(FurnitureType.Chair, StudioChairs, "Studio room needs " + StudioChairs + " chairs");
+                        Need(FurnitureType.Desk, StudioDesks, "Studio room needs a desk");
+                        Need(FurnitureType.Chair, StudioChairs, "Studio room needs a chair");
                     }
                     else
                     {

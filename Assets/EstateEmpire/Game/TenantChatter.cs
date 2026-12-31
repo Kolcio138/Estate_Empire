@@ -83,8 +83,8 @@ namespace EstateEmpire.Game
                         // Someone kept awake complains about it, by name, half the time.
                         int noisy = keptAwakeBy == null ? 0 : keptAwakeBy(id);
                         lines[id] = noisy != 0 && Random.value < 0.5f
-                                ? tenancy.Tenant(noisy).Name + " again! I can't sleep."
-                            : tenancy.IsOccupied(id) ? Pick(grid, tenancy, id, complete.Contains(id))
+                                ? (tenancy.Tenant(noisy)?.Name ?? "That studio") + " again! I can't sleep."
+                            : tenancy.IsOccupied(id) || tenancy.IsStudio(id) ? Pick(grid, tenancy, id, complete.Contains(id))
                             : Any(Random.value < 0.5f ? Random_ : Neighbourly);
                         left = Showing;
                     }

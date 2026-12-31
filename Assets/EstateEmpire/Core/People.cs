@@ -70,16 +70,9 @@ namespace EstateEmpire.Core
             Cafe("Szpilka", "study café", 350, 9, 18, 1, "Laptops and low voices."),
         };
 
-        private static Person Studio(string name, int extra, string quote) =>
-            new Person(name, "design studio", Demand.None, extra, Lifestyle.Normal, quote,
-                openFrom: 9, closeAt: 17, workers: 2, studio: true);
-
-        public static IReadOnlyList<Person> Studios => new[]
-        {
-            Studio("Kreska", 200, "We draw, we test, we draw again."),
-            Studio("Modul", 250, "Everything fits if you measure it."),
-            Studio("Pion", 150, "Small team, long coffee."),
-        };
+        /// <summary>Stands for a working studio, so that its noise is counted. Not a tenant.</summary>
+        public static Person StudioUse => new Person("Studio", "design studio", Demand.None, 0,
+            Lifestyle.Normal, "", openFrom: 9, closeAt: 17, workers: 1, studio: true);
 
         // Built anew on each request, so nothing is kept between presses of Play.
         public static IReadOnlyList<Person> All => new[]
@@ -155,7 +148,7 @@ namespace EstateEmpire.Core
             ? ReferenceEquals(b, null) : a.Equals(b);
         public static bool operator !=(Person a, Person b) => !(a == b);
 
-        public static Person Find(string name) => All.Concat(Businesses).Concat(Studios).FirstOrDefault(p => p.Name == name);
+        public static Person Find(string name) => All.Concat(Businesses).FirstOrDefault(p => p.Name == name);
 
         public string Wants => Demand == Demand.Table ? "a table"
             : Demand == Demand.Sofa ? "a sofa"

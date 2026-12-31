@@ -31,7 +31,7 @@ namespace EstateEmpire.Game
             }
             GUILayout.FlexibleSpace();
             bool idle = stroke == null && zoneStroke == null;
-            if (Choice("Research (" + tenancy.Reputation + ")", researchOpen) && idle && applicantsFor == 0)
+            if (Choice("Research (" + tenancy.Reputation + ")", researchOpen) && idle && !BoxOpen)
                 researchOpen = !researchOpen;
             if (Choice("Noise (N)", showNoise)) showNoise = !showNoise;
             if (GUILayout.Button("Save (F5)") && idle) Save();

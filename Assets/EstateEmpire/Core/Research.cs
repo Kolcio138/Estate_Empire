@@ -64,7 +64,20 @@ namespace EstateEmpire.Core
 
         public int Reputation { get; private set; }
         public Topic? Studying { get; private set; }
-        public int DaysLeft { get; private set; }
+        public const int WorkPerDay = 2; // what one ordinary designer does, which sets a topic's size
+        public double WorkLeft { get; private set; }
+
+        /// <summary>Work done per day. Grows with the logarithm of the designers' total skill, so every
+        /// further designer adds less. One ordinary designer (skill 2) does exactly WorkPerDay.</summary>
+        public double ResearchSpeed =>
+            WorkPerDay * System.Math.Log(1 + ResearchPower) / System.Math.Log(1 + WorkPerDay);
+
+        /// <summary>Days this much work takes at today's pace; 0 if nobody is working.</summary>
+        public int DaysFor(double work) => ResearchPower == 0
+            ? 0 : (int)System.Math.Ceiling(work / ResearchSpeed - 1e-6);
+
+        /// <summary>Days still needed at today's pace; 0 if nobody is working.</summary>
+        public int DaysLeft => DaysFor(WorkLeft);
 
         /// <summary>The topic the studio finished on the last day, if any.</summary>
         public Topic? JustFinished { get; private set; }
@@ -73,8 +86,6 @@ namespace EstateEmpire.Core
         public bool EverythingUnlocked { get; set; }
 
         public bool Has(Topic topic) => EverythingUnlocked || researched.Contains(topic);
-
-        public bool StudioLet => tenants.Values.Any(p => p.IsStudio);
 
         public void ChangeReputation(int by) => Reputation = System.Math.Max(0, Reputation + by);
 
@@ -90,8 +101,8 @@ namespace EstateEmpire.Core
                 case Price.Reputation: return Reputation < item.Amount ? "Needs reputation " + item.Amount : null;
                 default:
                     return Studying == topic ? "In progress"
-                        : !StudioLet ? "Needs a let design studio"
-                        : Studying != null ? "The studio is busy" : null;
+                        : ResearchPower == 0 ? "Needs a working designer"
+                        : Studying != null ? "Designers are busy" : null;
             }
         }
 
@@ -103,7 +114,7 @@ namespace EstateEmpire.Core
             if (item.Price == Price.Studio)
             {
                 Studying = topic;
-                DaysLeft = item.Amount;
+                WorkLeft = item.Amount * WorkPerDay;
                 return true;
             }
             if (item.Price == Price.Money && !TrySpend(item.Amount)) return false;
@@ -111,11 +122,13 @@ namespace EstateEmpire.Core
             return true;
         }
 
-        // A studio works one day; with no studio let, the topic waits.
+        // One day of work; with nobody working, the topic waits.
         private void Study()
         {
             JustFinished = null;
-            if (!(Studying is Topic topic) || !StudioLet || --DaysLeft > 0) return;
+            if (!(Studying is Topic topic) || ResearchPower == 0) return;
+            WorkLeft -= ResearchSpeed;
+            if (WorkLeft > 1e-6) return; // rounding leftovers do not cost a day
             researched.Add(topic);
             JustFinished = topic;
             Studying = null;
@@ -133,7 +146,7 @@ namespace EstateEmpire.Core
         {
             if (Reputation != 0) yield return "reputation " + Reputation;
             foreach (Topic t in researched.OrderBy(t => t)) yield return "research " + t;
-            if (Studying is Topic topic) yield return $"studying {topic} {DaysLeft}";
+            if (Studying is Topic topic) yield return $"project {topic} {WorkLeft.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}";
         }
 
         private bool LoadResearch(string[] p)
@@ -143,11 +156,13 @@ namespace EstateEmpire.Core
 
             if (p[0] == "reputation" && p.Length == 2 && int.TryParse(p[1], out int rep)) Reputation = rep;
             else if (p[0] == "research" && p.Length == 2 && Named(p[1], out Topic done)) researched.Add(done);
-            else if (p[0] == "studying" && p.Length == 3 && Named(p[1], out Topic now)
-                && int.TryParse(p[2], out int days))
+            // "studying" counted days, before designers were hired one by one.
+            else if ((p[0] == "project" || p[0] == "studying") && p.Length == 3 && Named(p[1], out Topic now)
+                && double.TryParse(p[2], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double left))
             {
                 Studying = now;
-                DaysLeft = days;
+                WorkLeft = p[0] == "project" ? left : left * WorkPerDay;
             }
             else return false;
             return true;
